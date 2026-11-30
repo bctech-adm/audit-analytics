@@ -1,43 +1,78 @@
 name: "audit-analytics"
 
+# Config comes from .env (optional; copy .env.example). Defaults below make a
+# fresh clone runnable locally. `environment:` wins over env_file, so service
+# URLs always point at the compose services.
+x-db-url: &db-url postgresql://${POSTGRES_USER:-audit}:${POSTGRES_PASSWORD:-audit}@db:5432/${POSTGRES_DB:-audit}
+
 services:
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
     image: ghcr.io/${GHCR_OWNER:-owner}/audit-analytics-api:${IMAGE_TAG:-latest}
-    env_file: .env
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: *db-url
+      REDIS_URL: redis://redis:6379/0
+      UPLOAD_DIR: /data/uploads
+      SEED_API_KEY: ${SEED_API_KEY:-dev-api-key}
+    volumes:
+      - uploads_data:/data/uploads
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
-      redis: { condition: service_started }
-    # ports: ["8000:8000"]   # expose only via reverse proxy on VPS
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    # Bound to localhost only; on the VPS a reverse proxy fronts it.
+    ports: ["127.0.0.1:8000:8000"]
 
   worker:
     build:
       context: .
       dockerfile: apps/worker/Dockerfile
     image: ghcr.io/${GHCR_OWNER:-owner}/audit-analytics-worker:${IMAGE_TAG:-latest}
-    env_file: .env
+    env_file: [{ path: .env, required: false }]
+    environment:
+      DATABASE_URL: *db-url
+      REDIS_URL: redis://redis:6379/0
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
-      redis: { condition: service_started }
+      redis: { condition: service_healthy }
+      api: { condition: service_healthy }   # api applies migrations on startup
 
   web:
     build: ./apps/web
     image: ghcr.io/${GHCR_OWNER:-owner}/audit-analytics-web:${IMAGE_TAG:-latest}
-    env_file: .env
+    env_file: [{ path: .env, required: false }]
+    environment:
+      API_URL: http://api:8000
+      API_KEY: ${SEED_API_KEY:-dev-api-key}
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
     restart: unless-stopped
-    depends_on: [api]
-    # ports: ["3000:3000"]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    ports: ["127.0.0.1:3000:3000"]
 
   db:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-audit}
+      POSTGRES_USER: ${POSTGRES_USER:-audit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-audit}
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -52,7 +87,13 @@ services:
     restart: unless-stopped
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   db_data:
   redis_data:
+  uploads_data:

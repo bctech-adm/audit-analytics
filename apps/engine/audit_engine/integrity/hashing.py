@@ -7,6 +7,7 @@ exactly the data that was ingested. See CLAUDE.md audit-grade rule #2.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import polars as pl
@@ -31,3 +32,22 @@ def hash_dataset(df: pl.DataFrame) -> str:
     """
     canonical = df.sort(by=df.columns)
     return hashlib.sha256(canonical.write_csv().encode("utf-8")).hexdigest()
+
+
+def canonical_record_line(record: dict) -> str:
+    """One canonical JSON line for a stored row (sorted keys, no whitespace)."""
+    return json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def hash_records(records: list[dict]) -> str:
+    """SHA-256 of ingested rows exactly as stored in ``raw_rows.data``.
+
+    ``records`` must be in ``row_index`` order. The API computes this at
+    ingestion and the worker recomputes it from the DB before every run, so a
+    run can prove it read exactly the ingested data (audit-grade rule #2).
+    """
+    h = hashlib.sha256()
+    for rec in records:
+        h.update(canonical_record_line(rec).encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()

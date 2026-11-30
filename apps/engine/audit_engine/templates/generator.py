@@ -14,15 +14,24 @@ def generate_xlsx(template: dict, fields: list[dict], out_path: str | Path) -> P
 
     Args:
         template: {code, name, version, description}
-        fields: [{key, label, data_type, required, unique, rules_json, guidance, order}]
+        fields: [{key, label, data_type, required, unique, rules, guidance, example}]
+                (already in display order)
         out_path: where to write the workbook.
 
     Implementation notes (openpyxl):
-      - Data sheet: one column per field (label header), add DataValidation where
-        possible (list for 'in' rules, whole/decimal for numbers, date for dates).
-      - Petunjuk sheet: per-field guidance, required/unique flags, an example.
-      - Hidden sheet/cell: template.code + version, so upload can auto-detect.
-
-    TODO: implement with openpyxl. Keep required columns visually marked.
+      - Data sheet (named "Data"): one column per field (label header, required
+        visually marked), DataValidation where possible (list for 'in' rules,
+        decimal for numbers/currency, date for dates).
+      - Petunjuk sheet: per-field guidance, data type, required/unique flags, example.
+      - Hidden sheet "__meta": A1 = template code, B1 = version (int).
+    Returns out_path as a Path.
     """
     raise NotImplementedError("Excel generation — see docs/TEMPLATE.md")
+
+
+def read_marker(path: str | Path) -> tuple[str, int] | None:
+    """Return (template_code, version) from a workbook's hidden "__meta" sheet, else None.
+
+    Must return None (not raise) for CSVs, non-template workbooks, or unreadable files.
+    """
+    raise NotImplementedError("Excel marker — see docs/TEMPLATE.md")

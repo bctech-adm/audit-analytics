@@ -1,0 +1,28 @@
+# Data model
+
+PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in filename order by the API on startup, tracked in `schema_migrations`). Seeds: `db/seed/templates/*.json` (global templates) + demo tenant.
+
+| Table | Purpose | Mutability |
+|---|---|---|
+| `tenants` | client orgs; `api_key_hash` (sha256) for auth | admin |
+| `templates` | template definition: `code`, `version`, `roles_json` {role: field_key}, `default_tests`, `cross_rules` | insert-only (new version = new row) |
+| `template_fields` | per field: `key, label, data_type, required, is_unique, rules_json, guidance, example, ord` | insert-only |
+| `mapping_profiles` | a human-confirmed mapping for (tenant, template, `source_signature`), `confirmed_by` | insert-only (latest wins) |
+| `mapping_rules` | `source_column`, `target_field`, declarative `transform_json`, `ord` | insert-only |
+| `uploads` | original file metadata: `file_sha256`, `file_path` (immutable storage), `headers`, `source_kind`, `status`, `dataset_sha256`, `row_count` | status/metadata updates only |
+| `validation_results` | per-issue output, grouped by `attempt` | insert-only |
+| `raw_rows` | ingested canonical rows `(upload_id, row_index, data jsonb)` | **append-only (trigger)** |
+| `audit_runs` | one audit run: `test_codes`, `params`, resolved `roles`, `status`, verified `dataset_sha256` | status updates only |
+| `audit_findings` | `test_code, severity, summary, row_refs, data` | insert-only |
+| `audit_log` | every import/mapping/validation/ingest/test: `action, actor, params, result` | **append-only (trigger)** |
+
+## Integrity
+- Original file: written once to `$UPLOAD_DIR/<upload_id>/<sha256>.<ext>` (read-only perms); `uploads.file_sha256`.
+- Ingested dataset: `uploads.dataset_sha256 = hash_records(raw_rows.data in row_index order)`; the worker recomputes it before each run and stores the verified value on `audit_runs.dataset_sha256`.
+- `raw_rows` / `audit_log`: `UPDATE`, `DELETE`, `TRUNCATE` raise an exception (`forbid_mutation()` trigger).
+
+## Row format
+See `API.md` → "Stored row format".
+
+## Audit-log actions
+`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`.

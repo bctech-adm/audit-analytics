@@ -1,0 +1,98 @@
+{
+  "code": "bank-statement",
+  "version": 1,
+  "name": "Mutasi Rekening Bank (Audit Kas)",
+  "description": "Mutasi rekening bank untuk audit kas: satu baris per transaksi.",
+  "roles": {
+    "date": "transaction_date",
+    "id": "doc_no",
+    "party": "counterparty",
+    "amount": "amount",
+    "balance": "balance",
+    "category": "direction"
+  },
+  "default_tests": ["duplicates", "benford", "gaps"],
+  "cross_rules": [
+    {
+      "kind": "balance_continuity",
+      "amount": "amount",
+      "direction": "direction",
+      "balance": "balance",
+      "debit_value": "D",
+      "credit_value": "K",
+      "severity": "warning"
+    }
+  ],
+  "fields": [
+    {
+      "key": "transaction_date",
+      "label": "Tanggal Transaksi",
+      "data_type": "date",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal transaksi/posting di rekening koran.",
+      "example": "2026-01-31"
+    },
+    {
+      "key": "doc_no",
+      "label": "No Referensi",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nomor referensi/bukti transaksi bank (berurutan).",
+      "example": "TRX-000123"
+    },
+    {
+      "key": "description",
+      "label": "Keterangan",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Uraian transaksi sesuai rekening koran.",
+      "example": "TRSF E-BANKING DB PT MAJU"
+    },
+    {
+      "key": "counterparty",
+      "label": "Pihak Lawan",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nama/rekening pihak lawan transaksi (jika ada).",
+      "example": "PT MAJU JAYA"
+    },
+    {
+      "key": "amount",
+      "label": "Nominal",
+      "data_type": "currency",
+      "required": true,
+      "unique": false,
+      "rules": {"min": 0},
+      "guidance": "Nominal transaksi (positif). Arah ditentukan kolom Jenis (D/K).",
+      "example": "1500000.00"
+    },
+    {
+      "key": "direction",
+      "label": "Jenis (D/K)",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {"in": ["D", "K"]},
+      "guidance": "D = Debit (uang keluar), K = Kredit (uang masuk).",
+      "example": "D"
+    },
+    {
+      "key": "balance",
+      "label": "Saldo",
+      "data_type": "currency",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Saldo setelah transaksi (jika tersedia).",
+      "example": "25000000.00"
+    }
+  ]
+}

@@ -11,4 +11,5 @@ RUN uv sync --no-dev
 
 RUN useradd -m appuser
 USER appuser
-CMD ["uv", "run", "python", "-m", "worker.main"]
+# Run from the synced venv directly (`uv run` would re-sync dev deps at start).
+CMD ["/app/worker/.venv/bin/python", "-m", "worker.main"]
