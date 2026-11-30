@@ -1,0 +1,203 @@
+"""Engagements: client + period + materiality + JE screening parameters (docs/API.md)."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, timedelta
+
+import psycopg
+from audit_engine.tests.je_risk_screening import DEFAULTS as SCREENING_DEFAULTS
+from fastapi import APIRouter, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from app import db
+from app.auth import Conn, CurrentTenant
+
+router = APIRouter()
+
+COLS = (
+    "id, client_name, period_start, period_end, balance_date, overall_materiality,"
+    " performance_materiality, screening_params, created_at, updated_at"
+)
+# K2 default window around period end, as in the sample KKP (28 Dec – 15 Jan for FY Dec 31).
+WINDOW_BEFORE_DAYS = 3
+WINDOW_AFTER_DAYS = 15
+
+
+class EngagementIn(BaseModel):
+    client_name: str = Field(min_length=1)
+    period_start: date
+    period_end: date
+    balance_date: date | None = None  # defaults to period_end
+    overall_materiality: float | None = Field(default=None, ge=0)
+    performance_materiality: float | None = Field(default=None, ge=0)
+    screening_params: dict = {}
+
+
+class EngagementPatch(BaseModel):
+    client_name: str | None = Field(default=None, min_length=1)
+    period_start: date | None = None
+    period_end: date | None = None
+    balance_date: date | None = None
+    overall_materiality: float | None = Field(default=None, ge=0)
+    performance_materiality: float | None = Field(default=None, ge=0)
+    screening_params: dict | None = None
+
+
+def check_screening_params(params: dict) -> None:
+    unknown = sorted(set(params) - set(SCREENING_DEFAULTS))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"unknown screening params: {unknown}")
+
+
+def screening_params(eng: dict) -> dict:
+    """je_risk_screening params derived from the engagement (explicit overrides win). Pure."""
+    pe: date = eng["period_end"]
+    pm = eng["performance_materiality"]
+    base = {
+        "window_start": (pe - timedelta(days=WINDOW_BEFORE_DAYS)).isoformat(),
+        "window_end": (pe + timedelta(days=WINDOW_AFTER_DAYS)).isoformat(),
+        "performance_materiality": float(pm) if pm is not None else None,
+    }
+    return {**base, **(eng["screening_params"] or {})}
+
+
+def load_engagement(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
+    row = conn.execute(
+        f"SELECT {COLS} FROM engagements WHERE id = %s AND tenant_id = %s",
+        (engagement_id, tenant_id),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="engagement not found")
+    return row
+
+
+def _public(eng: dict) -> dict:
+    return {**eng, "effective_screening_params": {**SCREENING_DEFAULTS, **screening_params(eng)}}
+
+
+@router.post("/engagements", status_code=201)
+def create_engagement(body: EngagementIn, conn: Conn, tenant: CurrentTenant) -> dict:
+    if body.period_end < body.period_start:
+        raise HTTPException(status_code=400, detail="period_end before period_start")
+    check_screening_params(body.screening_params)
+    eid = uuid.uuid4()
+    values = body.model_dump()
+    values["balance_date"] = values["balance_date"] or body.period_end
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO engagements (id, tenant_id, client_name, period_start, period_end,"
+            " balance_date, overall_materiality, performance_materiality, screening_params)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                eid,
+                tenant.id,
+                values["client_name"],
+                values["period_start"],
+                values["period_end"],
+                values["balance_date"],
+                values["overall_materiality"],
+                values["performance_materiality"],
+                Jsonb(values["screening_params"]),
+            ),
+        )
+        db.log_action(
+            conn,
+            action="engagement.create",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            params=values,
+            result={"engagement_id": str(eid)},
+        )
+    return _public(load_engagement(conn, tenant.id, eid))
+
+
+@router.get("/engagements")
+def list_engagements(conn: Conn, tenant: CurrentTenant) -> list[dict]:
+    return conn.execute(
+        f"SELECT {COLS} FROM engagements WHERE tenant_id = %s ORDER BY created_at DESC, id",
+        (tenant.id,),
+    ).fetchall()
+
+
+@router.get("/engagements/{engagement_id}")
+def get_engagement(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
+    return _public(load_engagement(conn, tenant.id, engagement_id))
+
+
+@router.patch("/engagements/{engagement_id}")
+def update_engagement(
+    engagement_id: uuid.UUID, body: EngagementPatch, conn: Conn, tenant: CurrentTenant
+) -> dict:
+    changes = body.model_dump(exclude_unset=True)
+    if "screening_params" in changes:
+        check_screening_params(changes["screening_params"] or {})
+        changes["screening_params"] = Jsonb(changes["screening_params"] or {})
+    with conn.transaction():
+        before = conn.execute(
+            f"SELECT {COLS} FROM engagements WHERE id = %s AND tenant_id = %s FOR UPDATE",
+            (engagement_id, tenant.id),
+        ).fetchone()
+        if not before:
+            raise HTTPException(status_code=404, detail="engagement not found")
+        if changes:
+            sets = ", ".join(f"{k} = %s" for k in changes)
+            try:
+                conn.execute(
+                    f"UPDATE engagements SET {sets}, updated_at = now() WHERE id = %s",
+                    (*changes.values(), engagement_id),
+                )
+            except psycopg.errors.CheckViolation as e:
+                raise HTTPException(status_code=400, detail="period_end before period_start") from e
+        after = load_engagement(conn, tenant.id, engagement_id)
+        db.log_action(
+            conn,
+            action="engagement.update",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            params={
+                "engagement_id": str(engagement_id),
+                "changes": body.model_dump(exclude_unset=True),
+            },
+            result={"before": before, "after": after},
+        )
+    return _public(after)
+
+
+@router.get("/engagements/{engagement_id}/overview")
+def engagement_overview(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
+    """Engagement + its uploads + the latest finished general-ledger run with the
+    summary finding of each test (dashboard data, docs/API.md)."""
+    eng = _public(load_engagement(conn, tenant.id, engagement_id))
+    uploads = conn.execute(
+        "SELECT u.id, u.filename, t.code AS template_code, t.name AS template_name, u.status,"
+        " u.row_count, u.file_sha256, u.dataset_sha256, u.created_at"
+        " FROM uploads u JOIN templates t ON t.id = u.template_id"
+        " WHERE u.engagement_id = %s AND u.tenant_id = %s ORDER BY u.created_at DESC, u.id",
+        (engagement_id, tenant.id),
+    ).fetchall()
+    runs = conn.execute(
+        "SELECT r.id, r.upload_id, r.status, r.test_codes, r.params, r.datasets,"
+        " r.dataset_sha256, r.error, r.created_at, r.finished_at"
+        " FROM audit_runs r JOIN uploads u ON u.id = r.upload_id"
+        " WHERE u.engagement_id = %s AND r.tenant_id = %s ORDER BY r.created_at DESC, r.id",
+        (engagement_id, tenant.id),
+    ).fetchall()
+    gl_ids = {u["id"] for u in uploads if u["template_code"] == "general-ledger"}
+    latest = next((r for r in runs if r["upload_id"] in gl_ids and r["status"] == "done"), None)
+    summaries: dict[str, dict] = {}
+    if latest:
+        for f in conn.execute(
+            "SELECT test_code, severity, summary, data FROM audit_findings"
+            " WHERE run_id = %s AND data->>'kind' = 'summary' ORDER BY id",
+            (latest["id"],),
+        ):
+            summaries[f["test_code"]] = f
+    return {
+        "engagement": eng,
+        "uploads": uploads,
+        "runs": runs,
+        "latest_run": latest,
+        "summaries": summaries,
+    }

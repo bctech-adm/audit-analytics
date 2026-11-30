@@ -329,3 +329,129 @@ def test_tenant_isolation(client, bank_template):
     assert client.get(f"/audit-log?upload_id={uid}", headers=oh).json() == []
     # global templates are visible to every tenant
     assert any(t["code"] == "bank-statement" for t in client.get("/templates", headers=oh).json())
+
+
+JE_FIX = Path(__file__).resolve().parents[3] / "scripts" / "fixtures" / "je"
+
+
+def _ingest_with_suggestions(client, template_id, path: Path, engagement_id) -> dict:
+    r = client.post(
+        "/uploads",
+        headers=H,
+        files={"file": (path.name, path.read_bytes(), "text/csv")},
+        data={"template_id": template_id, "engagement_id": engagement_id},
+    )
+    assert r.status_code == 201, r.text
+    up = r.json()
+    assert up["engagement_id"] == engagement_id
+    rules = [
+        {"source_column": s["source_column"], "target_field": s["target_field"],
+         "transform": s["transform"]}
+        for s in up["suggestions"] if s["target_field"]
+    ]  # fmt: skip
+    r = client.post(
+        f"/uploads/{up['id']}/mapping", headers=H, json={"rules": rules, "confirmed_by": "it@x"}
+    )
+    assert r.status_code == 200 and r.json()["status"] == "ingested", r.text
+    return {**r.json(), "upload_id": up["id"]}
+
+
+def test_je_engagement_flow_and_kkp_export(client):
+    from audit_engine import run_audit
+    from audit_engine.frames import build_frame
+
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post(
+        "/engagements",
+        headers=H,
+        json={
+            "client_name": "PT Maju Bersama (fiktif)",
+            "period_start": "2026-01-01",
+            "period_end": "2026-12-31",
+            "overall_materiality": 2_000_000_000,
+            "performance_materiality": 1_500_000_000,
+            "screening_params": {
+                "estimate_prefixes": ["1209", "2301"],
+                "unusual_users": ["dir01", "itadmin"],
+                "round_multiple": 100_000_000,
+            },
+        },
+    )
+    assert r.status_code == 201, r.text
+    eng = r.json()
+    eid = eng["id"]
+    assert eng["balance_date"] == "2026-12-31"
+    eff = eng["effective_screening_params"]
+    assert (eff["window_start"], eff["window_end"]) == ("2026-12-28", "2027-01-15")
+    assert client.post("/engagements", headers=H, json={"client_name": "x",
+        "period_start": "2026-01-01", "period_end": "2026-12-31",
+        "screening_params": {"bogus": 1}}).status_code == 400  # fmt: skip
+
+    tb = _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    gl = _ingest_with_suggestions(
+        client, tpls["general-ledger"]["id"], JE_FIX / "gl_maju_bersama.csv", eid
+    )
+    assert gl["row_count"] == 26 and tb["row_count"] == 16
+
+    r = client.post(f"/uploads/{gl['upload_id']}/audit", headers=H, json={})
+    assert r.status_code == 202, r.text
+    run_id = r.json()["run_id"]
+    run = sql("SELECT * FROM audit_runs WHERE id = %s", (run_id,))[0]
+    assert run["test_codes"] == ["je_balance", "je_risk_screening", "tb_rollforward"]
+    assert run["datasets"]["tb"]["upload_id"] == tb["upload_id"]
+    assert run["datasets"]["tb"]["dataset_sha256"] == tb["dataset_sha256"]
+    p = run["params"]["je_risk_screening"]
+    assert p["performance_materiality"] == 1_500_000_000 and p["unusual_users"] == [
+        "dir01",
+        "itadmin",
+    ]
+
+    # PATCH is logged with before/after; the queued run keeps its pinned params
+    r = client.patch(f"/engagements/{eid}", headers=H, json={"performance_materiality": 1e9})
+    assert r.status_code == 200 and float(r.json()["performance_materiality"]) == 1e9
+    log = sql("SELECT result FROM audit_log WHERE action = 'engagement.update'"
+              " AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
+    assert float(log[-1]["result"]["before"]["performance_materiality"]) == 1.5e9
+
+    # simulate the worker in-process, then export the KKP
+    def frame(upload_id):
+        tpl = sql("SELECT template_id FROM uploads WHERE id = %s", (upload_id,))[0]
+        fields = sql("SELECT key, data_type FROM template_fields WHERE template_id = %s"
+                     " ORDER BY ord", (tpl["template_id"],))  # fmt: skip
+        rows = sql("SELECT row_index, data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+                   (upload_id,))  # fmt: skip
+        return build_frame(rows, fields)
+
+    res = run_audit(frame(gl["upload_id"]), run["roles"], run["test_codes"], run["params"],
+                    {"tb": (frame(tb["upload_id"]), run["datasets"]["tb"]["roles"])})  # fmt: skip
+    with psycopg.connect(TEST_DB) as conn:
+        for tr in res.results:
+            for f in tr.findings:
+                conn.execute(
+                    "INSERT INTO audit_findings (run_id, test_code, severity, summary, row_refs,"
+                    " data) VALUES (%s,%s,%s,%s,%s,%s)",
+                    (run_id, tr.test_code, f.severity.value, f.summary,
+                     psycopg.types.json.Jsonb(f.row_refs), psycopg.types.json.Jsonb(f.data)),
+                )  # fmt: skip
+        conn.execute(
+            "UPDATE audit_runs SET status = 'done', dataset_sha256 = %s WHERE id = %s",
+            (gl["dataset_sha256"], run_id),
+        )
+
+    ov = client.get(f"/engagements/{eid}/overview", headers=H).json()
+    assert ov["latest_run"]["id"] == run_id
+    assert ov["summaries"]["je_risk_screening"]["data"]["flagged_journals"] == 7
+    assert ov["summaries"]["tb_rollforward"]["data"]["exception_count"] == 0
+    assert {u["template_code"] for u in ov["uploads"]} == {"general-ledger", "trial-balance"}
+
+    x = client.get(f"/runs/{run_id}/kkp.xlsx", headers=H)
+    assert x.status_code == 200 and x.content[:2] == b"PK"
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(x.content))
+    assert wb["JE-0"]["B4"].value == "PT Maju Bersama (fiktif)"
+    assert wb["JE-0"]["B18"].value == gl["dataset_sha256"]
+    assert sql("SELECT count(*) AS n FROM audit_log WHERE run_id = %s AND action = 'report.export'",
+               (run_id,))[0]["n"] == 1  # fmt: skip

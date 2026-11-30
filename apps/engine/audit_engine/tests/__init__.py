@@ -10,12 +10,15 @@ from audit_engine.tests import (
     fuzzy_duplicates,
     gaps,
     gaps_dates,
+    je_balance,
+    je_risk_screening,
     join_match,
     outliers,
     sampling_mus,
     sampling_random,
     stratification,
     summarization,
+    tb_rollforward,
 )
 
 __all__ = [
@@ -25,10 +28,13 @@ __all__ = [
     "fuzzy_duplicates",
     "gaps",
     "gaps_dates",
+    "je_balance",
+    "je_risk_screening",
     "join_match",
     "outliers",
     "sampling_mus",
     "sampling_random",
     "stratification",
     "summarization",
+    "tb_rollforward",
 ]

@@ -1,0 +1,417 @@
+"""KKP Uji Jurnal (journal-entry testing working paper) as .xlsx. Pure: inputs -> bytes.
+
+Layout follows docs/sample data/Contoh Isian KKP Uji Jurnal: JE-0 memo, JE-2 integrity +
+rollforward, JE-3 screening, JE-4/JE-5 attribute testing (auditor input), JE-6 findings
+register (auditor input), Data_GL with K1–K10 flags, Legenda. Analytics come from a finished
+audit run; yellow cells are for the auditor.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import date, datetime
+
+import polars as pl
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.worksheet import Worksheet
+
+from audit_engine.tests.je_risk_screening import CODES, CRITERIA, screen_lines
+
+MONEY = "#,##0;(#,##0);-"
+TITLE = Font(bold=True, size=13)
+BOLD = Font(bold=True)
+HEAD_FILL = PatternFill("solid", fgColor="1F3864")
+HEAD_FONT = Font(bold=True, color="FFFFFF")
+INPUT_FILL = PatternFill("solid", fgColor="FFF2CC")  # yellow: auditor input
+AUTO_FILL = PatternFill("solid", fgColor="DDEBF7")  # light blue: computed flags
+ERR_FONT = Font(bold=True, color="C00000")
+WRAP = Alignment(wrap_text=True, vertical="top")
+ATTRS = ["A. Dok. Pendukung", "B. Otorisasi", "C. Akun & Periode Tepat", "D. Nilai Akurat",
+         "E. Rasional Bisnis"]  # fmt: skip
+TICKS = '"✓,✗,N/A"'
+TABLE_ROWS = 50  # pre-formatted input rows in JE-4/5/6
+
+
+def _title(ws: Worksheet, title: str, note: str = "") -> None:
+    ws["A1"] = title
+    ws["A1"].font = TITLE
+    if note:
+        ws["A2"] = note
+        ws["A2"].alignment = WRAP
+        ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=8)
+        ws.row_dimensions[2].height = 32
+
+
+def _header(ws: Worksheet, row: int, labels: list[str]) -> None:
+    for i, label in enumerate(labels, 1):
+        c = ws.cell(row, i, label)
+        c.fill, c.font, c.alignment = HEAD_FILL, HEAD_FONT, WRAP
+
+
+def _kv(ws: Worksheet, row: int, label: str, value, money: bool = False, inp: bool = False):
+    ws.cell(row, 1, label).font = BOLD
+    c = ws.cell(row, 2, value)
+    c.alignment = WRAP
+    if money:
+        c.number_format = MONEY
+    if inp:
+        c.fill = INPUT_FILL
+    return c
+
+
+def _widths(ws: Worksheet, widths: list[int]) -> None:
+    for i, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+
+def _dropdown(ws: Worksheet, formula: str, ref: str) -> None:
+    dv = DataValidation(type="list", formula1=formula, allow_blank=True)
+    ws.add_data_validation(dv)
+    dv.add(ref)
+
+
+def _summary(findings: list[dict]) -> dict:
+    return next((f["data"] for f in findings if f["data"].get("kind") == "summary"), {})
+
+
+def _of_kind(findings: list[dict], kind: str) -> list[dict]:
+    return [f["data"] for f in findings if f["data"].get("kind") == kind]
+
+
+def build_kkp_je(
+    *,
+    engagement: dict,
+    gl: pl.DataFrame,
+    gl_roles: dict,
+    findings: dict[str, list[dict]],
+    screening_params: dict,
+    provenance: dict,
+) -> bytes:
+    """Build the KKP workbook.
+
+    engagement: client_name, period_start, period_end, balance_date, overall_materiality,
+        performance_materiality.
+    gl: the run's GL frame (typed, with row_index); gl_roles: its template roles.
+    findings: persisted findings of the run by test_code, each ``{severity, summary, data}``.
+    screening_params: the je_risk_screening params recorded on the run.
+    provenance: run_id, filename, file_sha256, dataset_sha256, tb_dataset_sha256, generated_at.
+    """
+    wb = Workbook()
+    bal = _summary(findings.get("je_balance", []))
+    rf_sum = _summary(findings.get("tb_rollforward", []))
+    scr = _summary(findings.get("je_risk_screening", []))
+    journals = _of_kind(findings.get("je_risk_screening", []), "journal")
+
+    _je0(wb.active, engagement, bal, rf_sum, scr, provenance)
+    _je2(wb.create_sheet("JE-2"), bal, findings)
+    _je3(wb.create_sheet("JE-3"), scr, screening_params)
+    _je4(wb.create_sheet("JE-4"), journals, scr.get("priority_min_criteria", 2))
+    _je5(wb.create_sheet("JE-5"))
+    _je6(wb.create_sheet("JE-6"))
+    _data_gl(wb.create_sheet("Data_GL"), gl, gl_roles, screening_params)
+    _legend(wb.create_sheet("Legenda"))
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _fmt_date(d) -> str:
+    if isinstance(d, (date, datetime)):
+        return d.strftime("%d/%m/%Y")
+    return str(d or "")
+
+
+def _je0(ws, eng, bal, rf, scr, prov) -> None:
+    ws.title = "JE-0"
+    _title(ws, "KERTAS KERJA UJI JURNAL", "JE-0 — Memo Ringkasan")
+    _kv(ws, 4, "Nama Klien", eng["client_name"])
+    _kv(
+        ws, 5, "Periode Audit", f"{_fmt_date(eng['period_start'])} – {_fmt_date(eng['period_end'])}"
+    )
+    _kv(ws, 6, "Tanggal Neraca", _fmt_date(eng["balance_date"]))
+    _kv(ws, 7, "Materialitas Keseluruhan (Rp)", eng.get("overall_materiality"), money=True)
+    _kv(ws, 8, "Materialitas Pelaksanaan (Rp)", eng.get("performance_materiality"), money=True)
+    _kv(ws, 9, "Indeks KK Penilaian Risiko Terkait", None, inp=True)
+
+    ws["A11"] = "TUJUAN & CAKUPAN"
+    ws["A11"].font = BOLD
+    _kv(ws, 12, "Tujuan prosedur", "Merespons risiko pengabaian pengendalian oleh manajemen "
+        "(management override) sesuai SA 240, dengan menguji ketepatan jurnal yang dicatat di "
+        "buku besar dan penyesuaian lain dalam penyusunan laporan keuangan.")  # fmt: skip
+    _kv(ws, 13, "Cakupan", None, inp=True)
+
+    ws["A15"] = "SUMBER DATA & INTEGRITAS (otomatis)"
+    ws["A15"].font = BOLD
+    _kv(ws, 16, "Nama file data GL", prov.get("filename"))
+    _kv(ws, 17, "SHA-256 file asli", prov.get("file_sha256"))
+    _kv(ws, 18, "SHA-256 dataset GL (diverifikasi saat run)", prov.get("dataset_sha256"))
+    _kv(ws, 19, "SHA-256 dataset TB", prov.get("tb_dataset_sha256") or "— (TB tidak diunggah)")
+    _kv(ws, 20, "ID audit run", prov.get("run_id"))
+    _kv(ws, 21, "Dihasilkan", prov.get("generated_at"))
+
+    ws["A23"] = "RINGKASAN HASIL (otomatis)"
+    ws["A23"].font = BOLD
+    _kv(ws, 24, "Jumlah nomor jurnal dalam populasi", bal.get("journal_count"))
+    _kv(ws, 25, "Kesimpulan integritas data (JE-2)", "='JE-2'!B12")
+    _kv(ws, 26, "Kesimpulan rollforward (JE-2)", "='JE-2'!B13")
+    _kv(ws, 27, "Jurnal terkena ≥1 kriteria risiko (JE-3)", scr.get("flagged_journals"))
+    _kv(ws, 28, f"Jurnal terkena ≥{scr.get('priority_min_criteria', 2)} kriteria (prioritas)",
+        scr.get("priority_journals"))  # fmt: skip
+    _kv(ws, 29, "Jurnal diuji (JE-4)", "='JE-4'!B4")
+    _kv(ws, 30, "Jurnal top-side / konsolidasi diuji (JE-5)", "='JE-5'!B8")
+    _kv(ws, 31, "Jumlah temuan (JE-6)", "='JE-6'!B4")
+    _kv(ws, 32, "Temuan berupa indikasi kecurangan (JE-6)", "='JE-6'!B6")
+
+    ws["A34"] = "KESIMPULAN"
+    ws["A34"].font = BOLD
+    _kv(ws, 35, "Kesimpulan auditor", None, inp=True)
+    ws.row_dimensions[35].height = 60
+
+    _header(ws, 37, ["PENYUSUNAN & REVIEW", "Nama / Paraf", "Tanggal"])
+    for i, who in enumerate(["Disusun oleh", "Direviu oleh (Senior)", "Direviu oleh (Manajer)",
+                             "Direviu oleh (Partner)", "Direviu oleh (EQR, jika ada)"]):  # fmt: skip
+        ws.cell(38 + i, 1, who)
+        ws.cell(38 + i, 2).fill = INPUT_FILL
+        ws.cell(38 + i, 3).fill = INPUT_FILL
+    _widths(ws, [44, 80, 14])
+
+
+def _je2(ws, bal, findings) -> None:
+    _title(ws, "JE-2 — Perolehan Data & Uji Kelengkapan Populasi",
+           "Dihitung otomatis dari data GL dan TB yang diunggah. Konvensi saldo: debit (+), "
+           "kredit (–).")  # fmt: skip
+    ws["A3"] = "A. UJI INTEGRITAS DATA"
+    ws["A3"].font = BOLD
+    _kv(ws, 4, "Total Debit (Rp)", bal.get("total_debit"), money=True)
+    _kv(ws, 5, "Total Kredit (Rp)", bal.get("total_credit"), money=True)
+    _kv(ws, 6, "Selisih Debit – Kredit (Rp)", bal.get("difference"), money=True)
+    _kv(ws, 7, "Jumlah baris data", bal.get("row_count"))
+    _kv(ws, 8, "Jumlah nomor jurnal unik", bal.get("journal_count"))
+    _kv(ws, 9, "Tanggal posting paling awal", bal.get("first_posting"))
+    _kv(ws, 10, "Tanggal posting paling akhir", bal.get("last_posting"))
+    _kv(ws, 11, "Jurnal tidak seimbang (Dr ≠ Cr per nomor jurnal)", bal.get("unbalanced_count"))
+    bal_f = next((f for f in findings.get("je_balance", []) if f["data"].get("kind") == "summary"),
+                 None)  # fmt: skip
+    _kv(ws, 12, "Kesimpulan integritas data", bal_f["summary"] if bal_f else "Belum diuji")
+    rf_f = next(
+        (f for f in findings.get("tb_rollforward", []) if f["data"].get("kind") == "summary"), None
+    )
+    _kv(ws, 13, "Kesimpulan rollforward",
+        rf_f["summary"] if rf_f else "Rollforward belum diuji (TB belum diunggah)")  # fmt: skip
+    for r in (12, 13):
+        f = bal_f if r == 12 else rf_f
+        if f and f["severity"] == "error":
+            ws.cell(r, 2).font = ERR_FONT
+
+    ws["A15"] = "B. ROLLFORWARD SALDO PER AKUN (TB awal + mutasi = TB akhir)"
+    ws["A15"].font = BOLD
+    cols = ["No Akun", "Nama Akun", "Saldo Awal (TB awal periode)", "Mutasi Debit (GL)",
+            "Mutasi Kredit (GL)", "Saldo Akhir Hitungan", "Saldo Akhir per TB", "Selisih",
+            "Penjelasan Selisih"]  # fmt: skip
+    _header(ws, 16, cols)
+    rows = _of_kind(findings.get("tb_rollforward", []), "rollforward")
+    r = 17
+    for d in rows:
+        vals = [d["account"], d["account_name"], d["opening"], d["debit"], d["credit"],
+                d["computed_closing"], d["tb_closing"], d["difference"]]  # fmt: skip
+        for i, v in enumerate(vals, 1):
+            c = ws.cell(r, i, v)
+            if i >= 3:
+                c.number_format = MONEY
+        if abs(d["difference"] or 0) >= 1 or not d["in_tb"]:
+            ws.cell(r, 8).font = ERR_FONT
+        ws.cell(r, 9).fill = INPUT_FILL
+        r += 1
+    if rows:
+        ws.cell(r, 1, "TOTAL").font = BOLD
+        for i in range(3, 9):
+            col = get_column_letter(i)
+            c = ws.cell(r, i, f"=SUM({col}17:{col}{r - 1})")
+            c.number_format, c.font = MONEY, BOLD
+    _widths(ws, [44, 34, 20, 20, 20, 20, 20, 16, 40])
+
+
+def _je3(ws, scr, p) -> None:
+    _title(ws, "JE-3 — Kriteria Risiko & Hasil Penyaringan",
+           "Kriteria dikaitkan dengan penilaian risiko kecurangan klien (SA 240). Jumlah & nilai "
+           "dihitung otomatis dari flag K1–K10 per baris di Data_GL.")  # fmt: skip
+    _header(ws, 3, ["PARAMETER PENYARINGAN", "Nilai"])
+    pairs = "; ".join(
+        f"Dr {x['debit_prefix']}* – Cr {x['credit_prefix']}* ({x.get('label', '')})"
+        for x in p.get("account_pairs", [])
+    )
+    params = [
+        ("Awalan no. akun pendapatan (K1)", ", ".join(p.get("revenue_prefixes", []))),
+        ("Awal window akhir periode (K2)", p.get("window_start")),
+        ("Akhir window / setelah tutup buku (K2)", p.get("window_end")),
+        ("User tidak biasa (K3)", ", ".join(p.get("unusual_users", []))),
+        ("Kelipatan angka bulat (Rp) (K5)", p.get("round_multiple")),
+        ("Awalan no. akun estimasi (K7)", ", ".join(p.get("estimate_prefixes", []))),
+        ("Materialitas pelaksanaan (Rp) (K9)", p.get("performance_materiality")),
+        ("Kombinasi akun tidak lazim (K10)", pairs),
+    ]
+    for i, (k, v) in enumerate(params, 4):
+        _kv(ws, i, k, v if v not in ("", None) else "— (kriteria tidak dipakai)",
+            money=isinstance(v, (int, float)))  # fmt: skip
+    _kv(ws, 13, "Jurnal terkena ≥1 kriteria", scr.get("flagged_journals"))
+    _kv(ws, 14, f"Jurnal terkena ≥{scr.get('priority_min_criteria', 2)} kriteria — prioritas uji "
+        "100%", scr.get("priority_journals"))  # fmt: skip
+
+    ws["A16"] = "HASIL PENYARINGAN PER KRITERIA"
+    ws["A16"].font = BOLD
+    _header(ws, 17, ["Kode", "Kriteria", "Dipakai?", "Jumlah Jurnal", "Nilai Baris Terkena (Rp)",
+                     "Alasan Risiko / Catatan"])  # fmt: skip
+    for i, c in enumerate(scr.get("criteria", []), 18):
+        ws.cell(i, 1, c["code"])
+        ws.cell(i, 2, c["label"])
+        ws.cell(i, 3, "Ya" if c["used"] else "Tidak")
+        ws.cell(i, 4, c["journal_count"])
+        ws.cell(i, 5, c["line_value"]).number_format = MONEY
+        ws.cell(i, 6).fill = INPUT_FILL
+    _widths(ws, [44, 60, 10, 14, 24, 50])
+
+
+def _je4(ws, journals: list[dict], prio: int) -> None:
+    _title(ws, "JE-4 — Pengujian Jurnal Terpilih",
+           f"Pemilihan berbasis risiko (targeted selection). Jurnal yang terkena ≥{prio} kriteria "
+           "diprioritaskan untuk diuji 100% (sudah terisi otomatis, urut jumlah kriteria). "
+           "Isi atribut A–E dengan ✓ / ✗ / N/A.")  # fmt: skip
+    end = 9 + max(TABLE_ROWS, len(journals))
+    _kv(ws, 4, "Jumlah jurnal diuji", f"=COUNTA(B10:B{end})")
+    _kv(ws, 5, "Total nilai diuji (Rp)", f"=SUM(F10:F{end})", money=True)
+    _kv(
+        ws, 6, "Cakupan atas total debit populasi", "=IFERROR(B5/'JE-2'!B4,0)"
+    ).number_format = "0.0%"
+    _kv(ws, 7, "Jumlah pengecualian", f'=COUNTIF(R10:R{end},"Pengecualian")')
+    cols = ["No", "No Jurnal", "Tgl Posting", "Akun Debit", "Akun Kredit", "Nilai (Rp)",
+            "Kriteria Terkena (K1–K10)", "User Pembuat", "Penyetuju", *ATTRS,
+            "Reversal Awal Periode Berikut?", "Dokumen Diperiksa / Keterangan", "Ref. KK Akun",
+            "Hasil (auto)", "Ref. Temuan (JE-6)"]  # fmt: skip
+    _header(ws, 9, cols)
+    for i, j in enumerate([j for j in journals if j["criteria_count"] >= prio]):
+        r = 10 + i
+        vals = [i + 1, j["journal_no"], j["posting_date"], ", ".join(j["debit_accounts"]),
+                ", ".join(j["credit_accounts"]), j["debit_total"], ", ".join(j["criteria"]),
+                j.get("created_by"), j.get("approved_by")]  # fmt: skip
+        for k, v in enumerate(vals, 1):
+            ws.cell(r, k, v)
+        ws.cell(r, 6).number_format = MONEY
+    for r in range(10, end + 1):
+        for k in range(10, 18):  # J..Q auditor input; R = formula
+            ws.cell(r, k).fill = INPUT_FILL
+        ws.cell(r, 19).fill = INPUT_FILL
+        ws.cell(r, 18, f'=IF(B{r}="","",IF(COUNTIF(J{r}:N{r},"✗")>0,"Pengecualian",'
+                f'IF(COUNTA(J{r}:N{r})=5,"Memuaskan","Belum selesai")))')  # fmt: skip
+    _dropdown(ws, TICKS, f"J10:N{end}")
+    _dropdown(ws, '"Ya,Tidak"', f"O10:O{end}")
+    _widths(ws, [5, 12, 12, 24, 24, 16, 22, 12, 12, 10, 10, 10, 10, 10, 12, 50, 14, 14, 12])
+
+
+def _je5(ws) -> None:
+    _title(ws, "JE-5 — Jurnal Penyesuaian Akhir Periode, Top-side & Konsolidasi",
+           "Jurnal di luar GL sistem tidak tertangkap di Data_GL. Minta daftar lengkapnya dari "
+           "klien dan uji dengan atribut yang sama seperti JE-4.")  # fmt: skip
+    _kv(ws, 4, "Laba sebelum pajak per TB sistem (Rp)", None, money=True, inp=True)
+    _kv(ws, 5, "Penyesuaian top-side / konsolidasi – net ke laba (Rp)", None, money=True, inp=True)
+    _kv(ws, 6, "Laba sebelum pajak per laporan keuangan (Rp)", None, money=True, inp=True)
+    _kv(ws, 7, "Selisih (harus nol)", "=B4+B5-B6", money=True)
+    end = 11 + TABLE_ROWS
+    _kv(ws, 8, "Jumlah jurnal diuji", f"=COUNTA(B12:B{end})")
+    _kv(ws, 9, "Jumlah pengecualian", f'=COUNTIF(P12:P{end},"Pengecualian")')
+    _header(ws, 11, ["No", "No Jurnal / Ref", "Jenis", "Uraian", "Akun Debit", "Akun Kredit",
+                     "Nilai (Rp)", "Dibuat oleh", "Disetujui oleh", *ATTRS, "Keterangan",
+                     "Hasil (auto)", "Ref. Temuan (JE-6)"])  # fmt: skip
+    for r in range(12, end + 1):
+        for k in [*range(1, 16), 17]:
+            ws.cell(r, k).fill = INPUT_FILL
+        ws.cell(r, 7).number_format = MONEY
+        ws.cell(r, 16, f'=IF(B{r}="","",IF(COUNTIF(J{r}:N{r},"✗")>0,"Pengecualian",'
+                f'IF(COUNTA(J{r}:N{r})=5,"Memuaskan","Belum selesai")))')  # fmt: skip
+    _dropdown(ws, '"Penyesuaian akhir periode,Top-side,Reklasifikasi,Eliminasi konsolidasi"',
+              f"C12:C{end}")  # fmt: skip
+    _dropdown(ws, TICKS, f"J12:N{end}")
+    _widths(ws, [5, 14, 20, 40, 22, 22, 16, 14, 14, 10, 10, 10, 10, 10, 40, 14, 12])
+
+
+def _je6(ws) -> None:
+    _title(ws, "JE-6 — Ringkasan Temuan & Tindak Lanjut",
+           "Indikasi kecurangan: evaluasi dampaknya terhadap penilaian risiko dan keandalan "
+           "representasi manajemen; komunikasikan ke TCWG (SA 240/260).")  # fmt: skip
+    end = 8 + TABLE_ROWS
+    _kv(ws, 4, "Jumlah temuan", f"=COUNTA(D9:D{end})")
+    _kv(ws, 5, "Total salah saji (Rp)", f"=SUM(F9:F{end})", money=True)
+    _kv(ws, 6, "Temuan indikasi kecurangan", f'=COUNTIF(E9:E{end},"Indikasi kecurangan")')
+    _header(ws, 8, ["No", "Ref. Jurnal", "Indeks Sumber", "Uraian Temuan", "Kategori",
+                    "Nilai Salah Saji (Rp)", "Asersi Terdampak", "Tindak Lanjut",
+                    "Dikomunikasikan via", "Tanggapan Manajemen", "Status"])  # fmt: skip
+    for r in range(9, end + 1):
+        for k in range(1, 12):
+            ws.cell(r, k).fill = INPUT_FILL
+        ws.cell(r, 6).number_format = MONEY
+    _dropdown(ws, '"JE-4,JE-5,Lainnya"', f"C9:C{end}")
+    _dropdown(ws, '"Salah saji,Defisiensi pengendalian,Indikasi kecurangan,Lainnya"', f"E9:E{end}")
+    _dropdown(ws, '"SAD – usulan koreksi (SA 450),Management letter (SA 265),'
+              'Komunikasi TCWG (SA 260/240),Tidak perlu"', f"I9:I{end}")  # fmt: skip
+    _dropdown(ws, '"Terbuka,Selesai"', f"K9:K{end}")
+    _widths(ws, [5, 12, 12, 60, 22, 18, 30, 50, 28, 40, 10])
+
+
+def _data_gl(ws, gl: pl.DataFrame, roles: dict, params: dict) -> None:
+    lines = screen_lines(gl, roles, params).sort("row_index")
+    src = [
+        ("No Jurnal", "id"), ("Tgl Transaksi", "transaction_date"), ("Tgl Posting", "date"),
+        ("No Akun", "account"), ("Nama Akun", "account_name"), ("Debit", "debit"),
+        ("Kredit", "credit"), ("Keterangan", "description"), ("User Pembuat", "created_by"),
+        ("User Penyetuju", "approved_by"), ("Sumber (Manual/Otomatis)", "source"),
+    ]  # fmt: skip
+    labels = dict(CRITERIA)
+    flag_cols = [f"{c} {labels[c][:28]}" for c in CODES]
+    _header(ws, 1, [s for s, _ in src] + ["Nilai Baris (auto)", *flag_cols, "Jml Kriteria"])
+    cols = [roles.get(role) for _, role in src]
+    data = lines.select(
+        *[pl.col(c) if c else pl.lit(None).alias(f"__blank{i}") for i, c in enumerate(cols)],
+        "line_value",
+        *CODES,
+        "criteria_count",
+    )
+    n_src = len(src)
+    for r, row in enumerate(data.iter_rows(), 2):
+        for k, v in enumerate(row, 1):
+            c = ws.cell(r, k, v)
+            if k in (6, 7, n_src + 1):
+                c.number_format = MONEY
+            elif k in (2, 3) and v is not None:
+                c.number_format = "dd/mm/yyyy"
+            if k > n_src:
+                c.fill = AUTO_FILL
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(n_src + len(CODES) + 2)}{max(2, data.height + 1)}"
+    _widths(ws, [12, 12, 12, 9, 30, 16, 16, 36, 12, 12, 12, 16] + [9] * (len(CODES) + 1))
+
+
+def _legend(ws) -> None:
+    ws["A1"] = "Legenda Tick Mark & Atribut Pengujian"
+    ws["A1"].font = TITLE
+    _header(ws, 3, ["Kode", "Arti", "Jenis"])
+    rows = [
+        ("✓", "Sesuai / diperiksa tanpa pengecualian", "Tick mark"),
+        ("✗", "Pengecualian – lihat JE-6", "Tick mark"),
+        ("N/A", "Tidak relevan untuk jurnal ini", "Tick mark"),
+        ("A", "Dokumen pendukung ada dan memadai (kontrak, faktur, memo perhitungan)", "Atribut"),
+        ("B", "Diotorisasi oleh pejabat berwenang sesuai matriks otorisasi", "Atribut"),
+        ("C", "Akun dan periode tepat sesuai SAK dan pisah batas", "Atribut"),
+        ("D", "Nilai akurat – dihitung ulang / dicocokkan ke dokumen", "Atribut"),
+        ("E", "Rasional bisnis wajar – dikonfirmasi ke pihak selain pembuat jurnal", "Atribut"),
+        ("Kuning", "Sel input yang diisi auditor", "Warna"),
+        ("Biru muda", "Kolom flag otomatis di Data_GL (jangan ditimpa)", "Warna"),
+    ]
+    for i, row in enumerate(rows, 4):
+        for k, v in enumerate(row, 1):
+            ws.cell(i, k, v)
+    ws["A13"].fill = INPUT_FILL
+    ws["A14"].fill = AUTO_FILL
+    _widths(ws, [12, 80, 12])

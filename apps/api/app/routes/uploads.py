@@ -12,13 +12,14 @@ import psycopg
 from audit_engine.mapping.detector import suggest
 from audit_engine.mapping.reader import read_table, source_signature
 from audit_engine.templates.generator import read_marker
-from audit_engine.tests.registry import all_tests, required_roles
+from audit_engine.tests.registry import all_tests, required_datasets, required_roles
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app import db, ingest, queue, storage
 from app.auth import Conn, CurrentTenant
+from app.routes.engagements import load_engagement, screening_params
 from app.routes.templates import load_template
 
 router = APIRouter()
@@ -26,7 +27,7 @@ router = APIRouter()
 SAMPLE_ROWS = 20
 PUBLIC_COLS = (
     "id, filename, template_id, source_kind, status, file_sha256, file_size, dataset_sha256,"
-    " row_count, error, created_at, updated_at, headers"
+    " row_count, error, created_at, updated_at, headers, engagement_id"
 )
 AUDITABLE = {"ingested", "done", "failed"}
 
@@ -45,6 +46,8 @@ class MappingIn(BaseModel):
 class AuditIn(BaseModel):
     test_codes: list[str] | None = None
     params: dict[str, dict] = {}
+    # auxiliary datasets by name -> upload id, e.g. {"tb": <trial-balance upload>}
+    datasets: dict[str, uuid.UUID] = {}
 
 
 def load_upload(conn: psycopg.Connection, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> dict:
@@ -124,8 +127,11 @@ def create_upload(
     tenant: CurrentTenant,
     file: Annotated[UploadFile, File()],
     template_id: Annotated[uuid.UUID, Form()],
+    engagement_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> dict:
     tpl = load_template(conn, tenant.id, template_id)
+    if engagement_id:
+        load_engagement(conn, tenant.id, engagement_id)  # 404 unless it is this tenant's
     upload_id = uuid.uuid4()
     try:
         ext = storage.file_ext(file.filename)
@@ -143,8 +149,8 @@ def create_upload(
         with conn.transaction():
             conn.execute(
                 "INSERT INTO uploads (id, tenant_id, template_id, filename, source_kind, status,"
-                " file_sha256, file_path, file_size, headers, source_signature)"
-                " VALUES (%s,%s,%s,%s,%s,'uploaded',%s,%s,%s,%s,%s)",
+                " file_sha256, file_path, file_size, headers, source_signature, engagement_id)"
+                " VALUES (%s,%s,%s,%s,%s,'uploaded',%s,%s,%s,%s,%s,%s)",
                 (
                     upload_id,
                     tenant.id,
@@ -156,6 +162,7 @@ def create_upload(
                     size,
                     Jsonb(headers),
                     source_signature(headers),
+                    engagement_id,
                 ),
             )
             db.log_action(
@@ -164,7 +171,12 @@ def create_upload(
                 actor=tenant.actor,
                 tenant_id=tenant.id,
                 upload_id=upload_id,
-                params={"filename": file.filename, "size": size, "template_id": str(tpl["id"])},
+                params={
+                    "filename": file.filename,
+                    "size": size,
+                    "template_id": str(tpl["id"]),
+                    "engagement_id": str(engagement_id) if engagement_id else None,
+                },
                 result={
                     "file_sha256": file_sha256,
                     "source_kind": source_kind,
@@ -179,12 +191,18 @@ def create_upload(
 
 
 @router.get("/uploads")
-def list_uploads(conn: Conn, tenant: CurrentTenant) -> list[dict]:
-    return conn.execute(
+def list_uploads(
+    conn: Conn, tenant: CurrentTenant, engagement_id: uuid.UUID | None = None
+) -> list[dict]:
+    sql = (
         "SELECT id, filename, template_id, source_kind, status, file_sha256, dataset_sha256,"
-        " row_count, created_at FROM uploads WHERE tenant_id = %s ORDER BY created_at DESC, id",
-        (tenant.id,),
-    ).fetchall()
+        " row_count, created_at, engagement_id FROM uploads WHERE tenant_id = %s"
+    )
+    args: list = [tenant.id]
+    if engagement_id:
+        sql += " AND engagement_id = %s"
+        args.append(engagement_id)
+    return conn.execute(sql + " ORDER BY created_at DESC, id", args).fetchall()
 
 
 @router.get("/uploads/{upload_id}")
@@ -274,6 +292,31 @@ def get_rows(
     return {"total": total, "rows": rows}
 
 
+def latest_dataset(conn: psycopg.Connection, tenant_id, engagement_id, template_code: str):
+    """Most recent ingested upload of a template in an engagement (id or None)."""
+    row = conn.execute(
+        "SELECT u.id FROM uploads u JOIN templates t ON t.id = u.template_id"
+        " WHERE u.tenant_id = %s AND u.engagement_id = %s AND t.code = %s"
+        " AND u.dataset_sha256 IS NOT NULL ORDER BY u.created_at DESC, u.id LIMIT 1",
+        (tenant_id, engagement_id, template_code),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def dataset_spec(conn: psycopg.Connection, tenant_id, upload_id) -> dict:
+    """Pin an auxiliary dataset by its verified hash + the roles of its template."""
+    aux = load_upload(conn, tenant_id, upload_id)
+    if not aux["dataset_sha256"]:
+        raise HTTPException(status_code=409, detail=f"dataset {upload_id} is not ingested")
+    tpl = load_template(conn, tenant_id, aux["template_id"])
+    return {
+        "upload_id": str(aux["id"]),
+        "dataset_sha256": aux["dataset_sha256"],
+        "template_code": tpl["code"],
+        "roles": tpl["roles"],
+    }
+
+
 @router.post("/uploads/{upload_id}/audit", status_code=202)
 def enqueue_audit(
     upload_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, body: AuditIn | None = None
@@ -283,7 +326,15 @@ def enqueue_audit(
     if up["status"] not in AUDITABLE or not up["dataset_sha256"]:
         raise HTTPException(status_code=409, detail=f"upload status is {up['status']}")
     tpl = load_template(conn, tenant.id, up["template_id"])
-    codes = body.test_codes if body.test_codes is not None else tpl["default_tests"]
+    eng = load_engagement(conn, tenant.id, up["engagement_id"]) if up["engagement_id"] else None
+    aux_ids = dict(body.datasets)
+    if eng and tpl["code"] == "general-ledger" and "tb" not in aux_ids:
+        tb = latest_dataset(conn, tenant.id, eng["id"], "trial-balance")
+        if tb:
+            aux_ids["tb"] = tb
+    codes = body.test_codes if body.test_codes is not None else list(tpl["default_tests"])
+    if body.test_codes is None and "tb" in aux_ids and tpl["code"] == "general-ledger":
+        codes.append("tb_rollforward")
     if not codes:
         raise HTTPException(status_code=400, detail="no test codes")
     known = set(all_tests())
@@ -295,6 +346,17 @@ def enqueue_audit(
             raise HTTPException(
                 status_code=400, detail=f"test {code} needs roles missing in template: {missing}"
             )
+        absent = [n for n in required_datasets(code) if n not in aux_ids]
+        if absent:
+            raise HTTPException(status_code=400, detail=f"test {code} needs datasets: {absent}")
+    needed = {n for c in codes for n in required_datasets(c)}
+    datasets = {n: dataset_spec(conn, tenant.id, aux_ids[n]) for n in sorted(needed)}
+    params = dict(body.params)
+    if eng and "je_risk_screening" in codes:
+        params["je_risk_screening"] = {
+            **screening_params(eng),
+            **body.params.get("je_risk_screening", {}),
+        }
     run_id = uuid.uuid4()
     with conn.transaction():
         locked = conn.execute(
@@ -303,9 +365,17 @@ def enqueue_audit(
         if locked["status"] not in AUDITABLE:
             raise HTTPException(status_code=409, detail=f"upload status is {locked['status']}")
         conn.execute(
-            "INSERT INTO audit_runs (id, tenant_id, upload_id, test_codes, params, roles, status)"
-            " VALUES (%s,%s,%s,%s,%s,%s,'queued')",
-            (run_id, tenant.id, upload_id, Jsonb(codes), Jsonb(body.params), Jsonb(tpl["roles"])),
+            "INSERT INTO audit_runs (id, tenant_id, upload_id, test_codes, params, roles,"
+            " datasets, status) VALUES (%s,%s,%s,%s,%s,%s,%s,'queued')",
+            (
+                run_id,
+                tenant.id,
+                upload_id,
+                Jsonb(codes),
+                Jsonb(params),
+                Jsonb(tpl["roles"]),
+                Jsonb(datasets),
+            ),
         )
         conn.execute(
             "UPDATE uploads SET status = 'processing', error = NULL, updated_at = now()"
@@ -319,7 +389,12 @@ def enqueue_audit(
             tenant_id=tenant.id,
             upload_id=upload_id,
             run_id=run_id,
-            params={"test_codes": codes, "params": body.params, "roles": tpl["roles"]},
+            params={
+                "test_codes": codes,
+                "params": params,
+                "roles": tpl["roles"],
+                "datasets": datasets,
+            },
             result={"run_id": str(run_id), "status": "queued"},
         )
     # Enqueue only after commit so the worker always finds the run row.

@@ -37,3 +37,10 @@ One line per decision. Claude reads this before asking questions and must not re
 | 2026-11-30 | Web: Next 16 + Tailwind (create-next-app defaults), no UI/chart libs, English UI, system fonts (offline build), vitest for pure helpers | Minimal deps; Docker build needs no network for fonts |
 | 2026-11-30 | Host ports configurable: API `${API_HOST_PORT:-8000}`, web `${WEB_HOST_PORT:-3100}` | Port 3000 is taken on the dev machine by another project |
 | 2026-11-30 | `make smoke` = compose up --wait + `scripts/smoke.py` (stdlib) + psql counts; sample `scripts/fixtures/mutasi_rekening.csv` (40 rows, TRX-000112 duplicated, TRX-000125 missing) | Repeatable E2E proof with known expected findings |
+| 2026-11-30 | Scope next: Journal Entry testing (GL + TB) end-to-end first; then in-app auditor work (JE-4/5/6, sign-off); then fixed assets / AR / AP / inventory | Target output = KKP Uji Jurnal (`docs/sample data/`), the most common audit-analytics deliverable |
+| 2026-11-30 | New `engagements` entity (client, period, balance date, overall materiality, PM, screening params); uploads & runs belong to an engagement | K2/K9 and the JE-0 memo need period + materiality |
+| 2026-11-30 | K1–K10 screening params configurable per engagement, defaults from the sample KKP; K10 = auditor-defined Dr/Cr account-prefix pair rules (deterministic, no LLM) | Rule #5; repeatable screening |
+| 2026-11-30 | Phase 1: manual parts (attribute tests A–E, findings register, sign-off) are filled in the exported Excel KKP; in-app in phase 2 | Ship analytics first |
+| 2026-11-30 | Charts = hand-written SVG components, still no chart library | Keeps the "no UI/chart libs" decision |
+| 2026-11-30 | UI language switched to Bahasa Indonesia (supersedes "English UI") | Users are Indonesian auditors; KKP terminology |
+| 2026-11-30 | Fixtures: fictitious GL/TB derived from the PT Maju Bersama sample (same anomalies, numbers must match the KKP) + a large generated GL for perf | Known expected results for tests & smoke |

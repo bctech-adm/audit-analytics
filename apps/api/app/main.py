@@ -11,7 +11,7 @@ import psycopg
 from fastapi import FastAPI
 
 from app import db
-from app.routes import runs, templates, uploads
+from app.routes import engagements, runs, templates, uploads
 
 log = logging.getLogger("audit_api")
 
@@ -51,3 +51,4 @@ def health() -> dict:
 app.include_router(templates.router)
 app.include_router(uploads.router)
 app.include_router(runs.router)
+app.include_router(engagements.router)

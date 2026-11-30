@@ -1,0 +1,27 @@
+No Jurnal,Tgl Transaksi,Tgl Posting,No Akun,Nama Akun,Debit,Kredit,Keterangan,User Pembuat,User Penyetuju,Sumber (Manual/Otomatis)
+JV-0001,2026-01-15,2026-01-15,1101,Kas dan Setara Kas,250000000,0,Pelunasan piutang PT Abadi,ar01,fin01,Otomatis
+JV-0001,2026-01-15,2026-01-15,1201,Piutang Usaha,0,250000000,Pelunasan piutang PT Abadi,ar01,fin01,Otomatis
+SJ-0102,2026-03-10,2026-03-10,1201,Piutang Usaha,385450000,0,Penjualan INV-0310 PT Karya Teknik,sales01,sales02,Otomatis
+SJ-0102,2026-03-10,2026-03-10,4101,Penjualan,0,385450000,Penjualan INV-0310 PT Karya Teknik,sales01,sales02,Otomatis
+PJ-0215,2026-05-20,2026-05-20,1301,Persediaan,412780000,0,Pembelian bahan baku PO-0520,pur01,pur02,Otomatis
+PJ-0215,2026-05-20,2026-05-20,2101,Utang Usaha,0,412780000,Pembelian bahan baku PO-0520,pur01,pur02,Otomatis
+GJ-0301,2026-06-13,2026-06-13,6105,Beban Jasa Konsultan,45000000,0,,acc02,acc03,Manual
+GJ-0301,2026-06-13,2026-06-13,1101,Kas dan Setara Kas,0,45000000,,acc02,acc03,Manual
+GJ-0388,2026-08-31,2026-08-31,6201,Beban Gaji,1234567000,0,Akrual gaji Agustus 2026,payroll,hr01,Otomatis
+GJ-0388,2026-08-31,2026-08-31,2201,Utang Gaji,0,1234567000,Akrual gaji Agustus 2026,payroll,hr01,Otomatis
+GJ-0455,2026-09-30,2026-09-30,6301,Beban Penyusutan,87345000,0,Penyusutan aset tetap September,system,,Otomatis
+GJ-0455,2026-09-30,2026-09-30,1509,Akumulasi Penyusutan,0,87345000,Penyusutan aset tetap September,system,,Otomatis
+GJ-0512,2026-11-28,2026-11-28,6401,Beban CKPN,300000000,0,Penambahan CKPN piutang,acc01,acc01,Manual
+GJ-0512,2026-11-28,2026-11-28,1209,Cadangan Kerugian Penurunan Nilai Piutang,0,300000000,Penambahan CKPN piutang,acc01,acc01,Manual
+SJ-0975,2026-12-20,2026-12-21,1201,Piutang Usaha,512300000,0,Penjualan INV-1220 PT Baja Prima,sales01,sales02,Otomatis
+SJ-0975,2026-12-20,2026-12-21,4101,Penjualan,0,512300000,Penjualan INV-1220 PT Baja Prima,sales01,sales02,Otomatis
+SJ-0988,2026-12-29,2026-12-29,1201,Piutang Usaha,1750000000,0,Penjualan proyek PT Sentosa,dir01,dir01,Manual
+SJ-0988,2026-12-29,2026-12-29,4101,Penjualan,0,1750000000,Penjualan proyek PT Sentosa,dir01,dir01,Manual
+GJ-0990,2026-12-31,2026-12-31,2401,Uang Muka Pelanggan,600000000,0,Reklas uang muka ke pendapatan — proyek PT Cakra,acc01,fc01,Manual
+GJ-0990,2026-12-31,2026-12-31,4101,Penjualan,0,600000000,Reklas uang muka ke pendapatan — proyek PT Cakra,acc01,fc01,Manual
+GJ-0991,2026-12-31,2026-12-31,2101,Utang Usaha,95600000,0,Pembayaran supplier PT Logam Jaya,fin01,fin02,Manual
+GJ-0991,2026-12-31,2026-12-31,1101,Kas dan Setara Kas,0,95600000,Pembayaran supplier PT Logam Jaya,fin01,fin02,Manual
+GJ-1002,2026-12-31,2027-01-05,6501,Beban Lain-lain,125000000,0,Provisi klaim pelanggan PT Karya Teknik,acc01,fc01,Manual
+GJ-1002,2026-12-31,2027-01-05,2301,Provisi Klaim Pelanggan,0,125000000,Provisi klaim pelanggan PT Karya Teknik,acc01,fc01,Manual
+GJ-1010,2026-12-31,2027-01-09,1201,Piutang Usaha,200000000,0,Koreksi,itadmin,itadmin,Manual
+GJ-1010,2026-12-31,2027-01-09,6105,Beban Jasa Konsultan,0,200000000,Koreksi,itadmin,itadmin,Manual

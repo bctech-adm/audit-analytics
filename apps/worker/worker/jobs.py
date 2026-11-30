@@ -12,41 +12,15 @@ from collections import Counter
 import polars as pl
 from audit_engine import run_audit
 from audit_engine._types import Finding, RunResult, Severity
+from audit_engine.frames import build_frame
 from audit_engine.integrity.hashing import hash_records
 from psycopg.types.json import Jsonb
 
 from worker import db
 
-_DTYPES: dict[str, pl.DataType] = {
-    "number": pl.Float64,
-    "currency": pl.Float64,
-    "text": pl.Utf8,
-    "bool": pl.Boolean,
-}
-
 
 class IntegrityCheckError(RuntimeError):
     """raw_rows no longer hash to uploads.dataset_sha256."""
-
-
-def build_frame(rows: list[dict], fields: list[dict]) -> pl.DataFrame:
-    """Typed polars frame from stored rows. Pure.
-
-    rows: ``[{"row_index": int, "data": {field_key: value}}]`` in row_index order.
-    fields: ``[{"key": str, "data_type": str}]`` in template order.
-    Strict casts: a value that does not match its declared type raises (fails the run)
-    instead of silently becoming null.
-    """
-    cols = [pl.Series("row_index", [r["row_index"] for r in rows], dtype=pl.Int64)]
-    for f in fields:
-        key, dtype = f["key"], f["data_type"]
-        values = [r["data"].get(key) for r in rows]
-        if dtype == "date":
-            s = pl.Series(key, values, dtype=pl.Utf8).str.to_date("%Y-%m-%d", strict=True)
-        else:
-            s = pl.Series(key, values, dtype=_DTYPES[dtype], strict=True)
-        cols.append(s)
-    return pl.DataFrame(cols)
 
 
 def _finite(obj):
@@ -112,10 +86,10 @@ def run_audit_job(run_id: str) -> str:
             raise
 
 
-def _execute(conn, run: dict) -> str:
+def _load_verified(conn, upload_id, expected_sha256: str) -> tuple[pl.DataFrame, int, str]:
+    """Typed frame of an upload's raw_rows after re-verifying the dataset hash."""
     upload = conn.execute(
-        "SELECT id, tenant_id, template_id, dataset_sha256 FROM uploads WHERE id = %s",
-        (run["upload_id"],),
+        "SELECT template_id, dataset_sha256 FROM uploads WHERE id = %s", (upload_id,)
     ).fetchone()
     fields = conn.execute(
         "SELECT key, data_type FROM template_fields WHERE template_id = %s ORDER BY ord",
@@ -124,18 +98,30 @@ def _execute(conn, run: dict) -> str:
     # Read-only access to the source data (audit-grade rule #1).
     rows = conn.execute(
         "SELECT row_index, data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
-        (upload["id"],),
+        (upload_id,),
     ).fetchall()
-
     actual = hash_records([r["data"] for r in rows])
-    if actual != upload["dataset_sha256"]:
+    if actual != expected_sha256 or actual != upload["dataset_sha256"]:
         raise IntegrityCheckError(
-            f"integrity check failed: expected {upload['dataset_sha256']}, got {actual}"
+            f"integrity check failed for upload {upload_id}: expected {expected_sha256}, "
+            f"got {actual}"
         )
+    return build_frame(rows, fields), len(rows), actual
 
-    df = build_frame(rows, fields)
-    result: RunResult = run_audit(df, run["roles"], run["test_codes"], run["params"])
-    _persist(conn, run, upload, actual, len(rows), result)
+
+def _execute(conn, run: dict) -> str:
+    upload = conn.execute(
+        "SELECT id, tenant_id, template_id, dataset_sha256 FROM uploads WHERE id = %s",
+        (run["upload_id"],),
+    ).fetchone()
+    df, row_count, actual = _load_verified(conn, upload["id"], upload["dataset_sha256"])
+    # Auxiliary datasets (e.g. the TB for tb_rollforward), pinned by hash at enqueue time.
+    datasets = {
+        name: (_load_verified(conn, spec["upload_id"], spec["dataset_sha256"])[0], spec["roles"])
+        for name, spec in (run.get("datasets") or {}).items()
+    }
+    result: RunResult = run_audit(df, run["roles"], run["test_codes"], run["params"], datasets)
+    _persist(conn, run, upload, actual, row_count, result)
     return str(run["id"])
 
 
@@ -178,6 +164,7 @@ def _persist(conn, run, upload, dataset_sha256, row_count, result: RunResult) ->
                 "test_codes": run["test_codes"],
                 "roles": run["roles"],
                 "params": run["params"],
+                "datasets": run.get("datasets") or {},
             },
             result={
                 "status": "done",

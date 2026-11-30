@@ -1,0 +1,24 @@
+{
+  "code": "trial-balance",
+  "version": 1,
+  "name": "Neraca Saldo (Trial Balance)",
+  "description": "Saldo awal dan saldo akhir per akun untuk periode audit. Konvensi saldo: debit (+), kredit (-).",
+  "roles": {
+    "account": "account_no",
+    "account_name": "account_name",
+    "opening": "opening_balance",
+    "closing": "closing_balance"
+  },
+  "default_tests": [],
+  "cross_rules": [],
+  "fields": [
+    {"key": "account_no", "label": "No Akun", "data_type": "text", "required": true, "unique": true, "rules": {},
+     "guidance": "Nomor akun (satu baris per akun).", "example": "1101"},
+    {"key": "account_name", "label": "Nama Akun", "data_type": "text", "required": true, "unique": false, "rules": {},
+     "guidance": "Nama akun.", "example": "Kas dan Setara Kas"},
+    {"key": "opening_balance", "label": "Saldo Awal", "data_type": "currency", "required": true, "unique": false, "rules": {},
+     "guidance": "Saldo awal periode per TB. Debit (+), kredit (-).", "example": "1500000000"},
+    {"key": "closing_balance", "label": "Saldo Akhir", "data_type": "currency", "required": true, "unique": false, "rules": {},
+     "guidance": "Saldo akhir periode per TB. Debit (+), kredit (-).", "example": "1609400000"}
+  ]
+}
