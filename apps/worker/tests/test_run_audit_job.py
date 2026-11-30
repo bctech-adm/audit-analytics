@@ -122,9 +122,11 @@ def test_run_audit_job_happy_path(conn, test_codes):
     assert gaps[0]["data"]["missing"] == [5]
 
     logs = _logs(conn, run_id)
-    assert [entry["action"] for entry in logs] == ["audit.test"] * len(test_codes) + ["audit.run"]
+    assert [entry["action"] for entry in logs] == (
+        ["audit.run"] + ["audit.test"] * len(test_codes) + ["audit.run"]
+    )
     assert all(entry["actor"] == "worker" for entry in logs)
-    tests = {entry["params"]["test_code"]: entry["result"] for entry in logs[:-1]}
+    tests = {entry["params"]["test_code"]: entry["result"] for entry in logs[1:-1]}
     assert set(tests) == set(test_codes)
     assert tests["duplicates"]["finding_count"] == 1
     assert tests["duplicates"]["by_severity"] == {"warning": 1}
@@ -153,9 +155,10 @@ def test_run_audit_job_tampered_hash_fails(conn):
     ).fetchone()
     assert count["n"] == 0
     logs = _logs(conn, run_id)
-    assert [entry["action"] for entry in logs] == ["audit.run"]
-    assert logs[0]["result"]["status"] == "failed"
-    assert logs[0]["result"]["error"] == "integrity check failed"
+    assert [entry["action"] for entry in logs] == ["audit.run", "audit.run"]
+    assert logs[0]["result"]["status"] == "running"
+    assert logs[-1]["result"]["status"] == "failed"
+    assert logs[-1]["result"]["error"] == "integrity check failed"
 
 
 def test_run_audit_job_not_queued_is_rejected(conn):

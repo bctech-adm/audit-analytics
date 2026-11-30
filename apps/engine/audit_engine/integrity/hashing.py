@@ -10,8 +10,6 @@ import hashlib
 import json
 from pathlib import Path
 
-import polars as pl
-
 _CHUNK = 1024 * 1024
 
 
@@ -22,16 +20,6 @@ def hash_file(path: str | Path) -> str:
         while chunk := f.read(_CHUNK):
             h.update(chunk)
     return h.hexdigest()
-
-
-def hash_dataset(df: pl.DataFrame) -> str:
-    """Deterministic SHA-256 of an ingested dataset.
-
-    Uses a canonical, order-stable serialization so the same logical data
-    always yields the same hash.
-    """
-    canonical = df.sort(by=df.columns)
-    return hashlib.sha256(canonical.write_csv().encode("utf-8")).hexdigest()
 
 
 def canonical_record_line(record: dict) -> str:

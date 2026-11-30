@@ -82,7 +82,7 @@ def latest_profile(conn: psycopg.Connection, tenant_id, template_id, signature) 
 def latest_validation(conn: psycopg.Connection, upload_id, cap: int | None = None) -> dict | None:
     log = conn.execute(
         "SELECT result FROM audit_log WHERE upload_id = %s AND action = 'validation.run'"
-        " ORDER BY id DESC LIMIT 1",
+        " AND result ? 'attempt' ORDER BY id DESC LIMIT 1",  # failed attempts carry no counts
         (upload_id,),
     ).fetchone()
     if not log:
@@ -204,6 +204,19 @@ def confirm_mapping(
     rules = [r.model_dump() for r in body.rules]
     try:
         ingest.check_rules(rules, up["headers"], [f["key"] for f in tpl["fields"]])
+    except ingest.BadRule as e:
+        with conn.transaction():
+            db.log_action(
+                conn,
+                action="mapping.confirm",
+                actor=tenant.actor,
+                tenant_id=up["tenant_id"],
+                upload_id=up["id"],
+                params={"rules": rules, "confirmed_by": body.confirmed_by},
+                result={"status": "rejected", "error": str(e)},
+            )
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    try:
         return ingest.run_mapping(
             conn,
             upload=up,
@@ -216,6 +229,8 @@ def confirm_mapping(
         raise HTTPException(status_code=400, detail=str(e)) from e
     except ingest.StatusConflict as e:
         raise HTTPException(status_code=409, detail=f"upload status is {e}") from e
+    except RuntimeError as e:  # integrity failures; already logged by run_mapping
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/uploads/{upload_id}/validation")

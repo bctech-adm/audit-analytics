@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections import Counter
 
 import polars as pl
@@ -91,6 +92,16 @@ def run_audit_job(run_id: str) -> str:
                 " WHERE id = %s AND status = 'queued' RETURNING *",
                 (run_id,),
             ).fetchone()
+            if run is not None:
+                db.log_action(
+                    conn,
+                    action="audit.run",
+                    tenant_id=run["tenant_id"],
+                    upload_id=run["upload_id"],
+                    run_id=run["id"],
+                    params={"test_codes": run["test_codes"]},
+                    result={"status": "running", "worker_pid": os.getpid()},
+                )
         if run is None:
             # Unknown or already claimed (e.g. RQ retry): don't touch someone else's run.
             raise LookupError(f"audit run {run_id} not found or not queued")

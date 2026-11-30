@@ -12,7 +12,7 @@ from datetime import date
 from pathlib import Path
 
 import psycopg
-from audit_engine.integrity.hashing import hash_records
+from audit_engine.integrity.hashing import hash_file, hash_records
 from audit_engine.mapping.reader import read_table
 from audit_engine.mapping.transformer import transform
 from audit_engine.validation.validator import FieldDef, coerce, validate
@@ -126,14 +126,17 @@ def run_mapping(
     confirmed_by: str,
     actor: str,
 ) -> dict:
-    """Steps 1-3 of POST /uploads/{id}/mapping inside ONE transaction.
+    """Steps 1-3 of POST /uploads/{id}/mapping.
 
-    Caller has run check_rules. Raises StatusConflict (409) or BadRule (400, when
-    the transformer rejects the rules); either way the transaction is rolled back.
+    Step 1 (confirmed mapping + mapping.confirm log) commits in its OWN transaction,
+    so the human decision is durable before anything is transformed (rule #4).
+    Steps 2-3 run in a second transaction; if they fail, the failure is logged as
+    validation.run {status: failed} in a fresh transaction and the error re-raised.
+    Caller has run check_rules. Raises StatusConflict (409), BadRule (400, the
+    transformer rejects the rules) or RuntimeError (integrity failures).
     """
     tenant_id = upload["tenant_id"]
     upload_id = upload["id"]
-    fields = template["fields"]
     with conn.transaction():
         locked = conn.execute(
             "SELECT status FROM uploads WHERE id = %s FOR UPDATE", (upload_id,)
@@ -185,12 +188,60 @@ def run_mapping(
             result={"profile_id": str(profile_id)},
         )
 
-        # 2. transform + validate
+    try:
+        return _validate_and_ingest(
+            conn, upload=upload, template=template, rules=rules, profile_id=profile_id, actor=actor
+        )
+    except StatusConflict:
+        raise  # a concurrent confirm won; leave its state untouched
+    except Exception as e:
+        with conn.transaction():
+            conn.execute(
+                "UPDATE uploads SET status = 'mapping', error = %s, updated_at = now() WHERE id = %s",
+                (f"{type(e).__name__}: {e}", upload_id),
+            )
+            db.log_action(
+                conn,
+                action="validation.run",
+                actor=actor,
+                tenant_id=tenant_id,
+                upload_id=upload_id,
+                params={"profile_id": str(profile_id)},
+                result={"status": "failed", "error": f"{type(e).__name__}: {e}"},
+            )
+        raise
+
+
+def _validate_and_ingest(
+    conn: psycopg.Connection,
+    *,
+    upload: dict,
+    template: dict,
+    rules: list[dict],
+    profile_id: uuid.UUID,
+    actor: str,
+) -> dict:
+    """Steps 2-3 in one transaction (see run_mapping)."""
+    tenant_id = upload["tenant_id"]
+    upload_id = upload["id"]
+    fields = template["fields"]
+    with conn.transaction():
+        locked = conn.execute(
+            "SELECT status, mapping_profile_id FROM uploads WHERE id = %s FOR UPDATE",
+            (upload_id,),
+        ).fetchone()
+        if locked["status"] != "mapping" or locked["mapping_profile_id"] != profile_id:
+            raise StatusConflict(locked["status"])
+
+        # 2. verify the original file is unchanged, then transform + validate
+        path = Path(upload["file_path"])
+        if hash_file(path) != upload["file_sha256"]:
+            raise RuntimeError("integrity check failed: stored file does not match file_sha256")
         conn.execute(
             "UPDATE uploads SET status = 'validating', updated_at = now() WHERE id = %s",
             (upload_id,),
         )
-        raw = read_table(Path(upload["file_path"]))
+        raw = read_table(path)
         try:
             canon = transform(raw, rules)
         except ValueError as e:

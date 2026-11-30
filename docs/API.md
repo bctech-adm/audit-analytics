@@ -84,9 +84,12 @@ Body:
  "confirmed_by": "auditor@example.com"}
 ```
 `MappingRule` = `{source_column: string|null, target_field: string, transform: object}` (kinds: see Engine interfaces).
-Server, in order (each step logged):
+Server, in order (each step logged). Rules failing the pre-check → 400 + audit_log `mapping.confirm` {status: rejected}.
+Step 1 commits on its own (the confirmed decision is durable); steps 2–3 run in a second transaction. If they fail,
+audit_log `validation.run` {status: failed, error} is written, status returns to `mapping`, and the call answers 400
+(transform rejected the rules) or 500 (integrity: stored file no longer matches `file_sha256`).
 1. Persist a new `mapping_profile` + `mapping_rules` (confirmed decision) → audit_log `mapping.confirm` (params: rules, confirmed_by; result: profile_id). Set `uploads.mapping_profile_id`.
-2. Re-read stored file → `mapping.transformer.transform` → `validation.validator.validate(df, fields, cross_rules)`; store all issues in `validation_results` (new `attempt`) → audit_log `validation.run` (result: counts per severity).
+2. Re-hash the stored file (must equal `file_sha256`) → re-read it → `mapping.transformer.transform` → `validation.validator.validate(df, fields, cross_rules)`; store all issues in `validation_results` (new `attempt`) → audit_log `validation.run` (result: counts per severity).
 3. If **no errors**: `validator.coerce` → rows → `raw_rows` (INSERT only) → `dataset_sha256 = integrity.hash_records(records)`, `row_count` → status `ingested` → audit_log `ingest` (result: row_count, dataset_sha256, file_sha256).
    If errors: status `mapping`, nothing ingested.
 Response:
@@ -131,7 +134,7 @@ Columns: `id,test_code,severity,summary,row_refs,data` (row_refs `;`-joined, dat
 
 ## Worker job (RQ)
 `worker.jobs.run_audit_job(run_id: str) -> str` on queue `audit` (Redis `$REDIS_URL`).
-1. Load run + upload + template fields. Set run `running`, `started_at`.
+1. Atomically claim the run (`queued` → `running`, `started_at`) + audit_log `audit.run` {status: running}. Not queued → LookupError, untouched.
 2. `SELECT row_index, data FROM raw_rows WHERE upload_id=… ORDER BY row_index` (read-only).
    Recompute `hash_records([data...])`; mismatch with `uploads.dataset_sha256` → run `failed` ("integrity check failed").
 3. Build polars df: column `row_index` (Int64) + one column per template field typed by `data_type`

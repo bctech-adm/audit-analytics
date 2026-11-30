@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import os
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -277,15 +278,41 @@ def test_validation_errors_keep_status_mapping(client, bank_template):
     assert v["attempt"] == 1 and any(i["field"] == "transaction_date" for i in v["issues"])
 
 
-def test_bad_rule_400_and_nothing_logged(client, bank_template):
+def test_bad_rule_400_logged_as_rejected(client, bank_template):
     uid = upload_csv(client, bank_template["id"]).json()["id"]
     rules = [{**RULES[0], "source_column": "Nope"}] + RULES[1:]
     r = client.post(
         f"/uploads/{uid}/mapping", headers=H, json={"rules": rules, "confirmed_by": "it@x"}
     )
     assert r.status_code == 400
-    actions = [e["action"] for e in client.get(f"/audit-log?upload_id={uid}", headers=H).json()]
-    assert actions == ["upload.create"]
+    log = client.get(f"/audit-log?upload_id={uid}", headers=H).json()
+    assert [e["action"] for e in log] == ["upload.create", "mapping.confirm"]
+    assert log[1]["result"]["status"] == "rejected"
+    assert (
+        sql(
+            "SELECT count(*) AS n FROM mapping_profiles p JOIN uploads u"
+            " ON u.mapping_profile_id = p.id WHERE u.id = %s",
+            (uid,),
+        )[0]["n"]
+        == 0
+    )
+
+
+def test_tampered_file_fails_but_confirmation_is_durable(client, bank_template):
+    uid = upload_csv(client, bank_template["id"]).json()["id"]
+    path = Path(sql("SELECT file_path FROM uploads WHERE id = %s", (uid,))[0]["file_path"])
+    path.chmod(0o644)
+    path.write_text(RAW_CSV.replace("1.000.000,00", "9.000.000,00"), encoding="utf-8")
+    r = client.post(
+        f"/uploads/{uid}/mapping", headers=H, json={"rules": RULES, "confirmed_by": "it@x"}
+    )
+    assert r.status_code == 500 and "integrity check failed" in r.json()["detail"]
+    log = client.get(f"/audit-log?upload_id={uid}", headers=H).json()
+    assert [e["action"] for e in log] == ["upload.create", "mapping.confirm", "validation.run"]
+    assert log[2]["result"]["status"] == "failed"
+    up = client.get(f"/uploads/{uid}", headers=H).json()
+    assert up["status"] == "mapping" and up["mapping"] is not None  # decision persisted
+    assert sql("SELECT count(*) AS n FROM raw_rows WHERE upload_id = %s", (uid,))[0]["n"] == 0
 
 
 def test_tenant_isolation(client, bank_template):

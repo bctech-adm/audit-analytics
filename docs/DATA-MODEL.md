@@ -20,6 +20,8 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 - Original file: written once to `$UPLOAD_DIR/<upload_id>/<sha256>.<ext>` (read-only perms); `uploads.file_sha256`.
 - Ingested dataset: `uploads.dataset_sha256 = hash_records(raw_rows.data in row_index order)`; the worker recomputes it before each run and stores the verified value on `audit_runs.dataset_sha256`.
 - `raw_rows` / `audit_log`: `UPDATE`, `DELETE`, `TRUNCATE` raise an exception (`forbid_mutation()` trigger).
+- `0002_write_once_guards.sql`: templates, template_fields, mapping_profiles, mapping_rules, validation_results, audit_findings reject UPDATE/DELETE; uploads keep original-file metadata immutable and `dataset_sha256`/`row_count` write-once; audit_runs keep test_codes/params/roles and the verified hash immutable; uploads/audit_runs cannot be deleted.
+- Known gap: app and migrations use the same DB role (table owner), which could disable triggers. Production should run api/worker as a non-owner role with INSERT/SELECT (+ status UPDATE) only.
 
 ## Row format
 See `API.md` → "Stored row format".
