@@ -62,6 +62,7 @@ export interface UploadSummary {
   dataset_sha256: string | null;
   row_count: number | null;
   created_at: string;
+  engagement_id?: string | null;
 }
 
 export interface Suggestion {
@@ -179,4 +180,160 @@ export interface AuditLogEntry {
   params: unknown;
   result: unknown;
   created_at: string;
+}
+
+// --- Engagements & JE testing (docs/API.md "Engagements") ---
+
+export interface AccountPair {
+  debit_prefix: string;
+  credit_prefix: string;
+  label?: string;
+}
+
+export interface ScreeningParams {
+  revenue_prefixes: string[];
+  estimate_prefixes: string[];
+  window_start: string | null;
+  window_end: string | null;
+  unusual_users: string[];
+  round_multiple: number | null;
+  performance_materiality: number | null;
+  manual_values: string[];
+  account_pairs: AccountPair[];
+  priority_min_criteria: number;
+}
+
+export interface Engagement {
+  id: string;
+  client_name: string;
+  period_start: string;
+  period_end: string;
+  balance_date: string;
+  overall_materiality: string | number | null;
+  performance_materiality: string | number | null;
+  screening_params: Partial<ScreeningParams>;
+  effective_screening_params?: ScreeningParams;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EngagementUpload {
+  id: string;
+  filename: string;
+  template_code: string;
+  template_name: string;
+  status: UploadStatus;
+  row_count: number | null;
+  file_sha256: string;
+  dataset_sha256: string | null;
+  created_at: string;
+}
+
+export interface EngagementRun {
+  id: string;
+  upload_id: string;
+  status: RunStatus;
+  test_codes: string[];
+  params: Record<string, unknown>;
+  datasets: Record<string, { upload_id: string; dataset_sha256: string }>;
+  dataset_sha256: string | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface MonthPoint {
+  month: string;
+  debit: number;
+  lines: number;
+  journals: number;
+}
+
+export interface BalanceSummary {
+  kind: "summary";
+  total_debit: number;
+  total_credit: number;
+  difference: number;
+  row_count: number;
+  journal_count: number;
+  unbalanced_count: number;
+  first_posting: string | null;
+  last_posting: string | null;
+  monthly: MonthPoint[];
+}
+
+export interface CriterionResult {
+  code: string;
+  label: string;
+  used: boolean;
+  journal_count: number;
+  line_value: number;
+}
+
+export interface ScreeningSummary {
+  kind: "summary";
+  journal_count: number;
+  flagged_journals: number;
+  priority_journals: number;
+  priority_min_criteria: number;
+  criteria: CriterionResult[];
+}
+
+export interface RollforwardSummary {
+  kind: "summary";
+  account_count: number;
+  exception_count: number;
+  opening: number;
+  debit: number;
+  credit: number;
+  computed_closing: number;
+  tb_closing: number;
+  difference: number;
+}
+
+export interface SummaryFinding<T> {
+  test_code: string;
+  severity: Severity;
+  summary: string;
+  data: T;
+}
+
+export interface Overview {
+  engagement: Engagement;
+  uploads: EngagementUpload[];
+  runs: EngagementRun[];
+  latest_run: EngagementRun | null;
+  summaries: {
+    je_balance?: SummaryFinding<BalanceSummary>;
+    je_risk_screening?: SummaryFinding<ScreeningSummary>;
+    tb_rollforward?: SummaryFinding<RollforwardSummary>;
+  };
+}
+
+export interface JournalHit {
+  kind: "journal";
+  journal_no: string;
+  posting_date: string;
+  criteria: string[];
+  criteria_count: number;
+  debit_total: number;
+  debit_accounts: string[];
+  credit_accounts: string[];
+  created_by: string | null;
+  approved_by: string | null;
+  description: string | null;
+  source: string | null;
+}
+
+export interface RollforwardRow {
+  kind: "rollforward";
+  account: string;
+  account_name: string | null;
+  opening: number;
+  debit: number;
+  credit: number;
+  computed_closing: number;
+  tb_closing: number | null;
+  difference: number;
+  in_tb: boolean;
 }

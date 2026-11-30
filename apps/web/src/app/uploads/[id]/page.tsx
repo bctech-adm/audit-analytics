@@ -113,7 +113,7 @@ export default function UploadDetailPage() {
     return (
       <div>
         <ErrorBox message={error} />
-        {!error && <p className="text-sm">Loading…</p>}
+        {!error && <p className="text-sm">Memuat…</p>}
       </div>
     );
   }
@@ -125,8 +125,8 @@ export default function UploadDetailPage() {
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/" className="text-sm underline">
-          ← Dashboard
+        <Link href={upload.engagement_id ? `/engagements/${upload.engagement_id}` : "/"} className="text-sm underline">
+          {upload.engagement_id ? "← Kembali ke penugasan" : "← Beranda"}
         </Link>
         <h1 className="mt-2 text-2xl font-semibold">{upload.filename}</h1>
       </div>
@@ -138,18 +138,18 @@ export default function UploadDetailPage() {
           <span>
             Template: <b>{template.name}</b> ({template.code} v{template.version})
           </span>
-          <span>Source: {upload.source_kind}</span>
-          <span>Size: {upload.file_size} bytes</span>
-          <span>Rows: {upload.row_count ?? "-"}</span>
-          <span>Created: {formatDate(upload.created_at)}</span>
+          <span>Sumber: {upload.source_kind}</span>
+          <span>Ukuran: {upload.file_size} byte</span>
+          <span>Baris: {upload.row_count ?? "-"}</span>
+          <span>Dibuat: {formatDate(upload.created_at)}</span>
         </div>
         <Hash label="file_sha256" value={upload.file_sha256} />
         <Hash label="dataset_sha256" value={upload.dataset_sha256} />
-        {upload.error && <p className="text-sm text-red-700 dark:text-red-300">Error: {upload.error}</p>}
+        {upload.error && <p className="text-sm text-red-700 dark:text-red-300">Galat: {upload.error}</p>}
       </section>
 
       <section className="card">
-        <h2 className="h2">Source columns &amp; sample</h2>
+        <h2 className="h2">Kolom sumber &amp; contoh data</h2>
         <div className="overflow-x-auto">
           <table className="tbl">
             <thead>
@@ -171,27 +171,27 @@ export default function UploadDetailPage() {
           </table>
         </div>
         <p className="mt-2 text-xs text-black/60 dark:text-white/60">
-          Showing up to 5 of {upload.sample_rows.length} sample rows.
+          Menampilkan maksimal 5 dari {upload.sample_rows.length} baris contoh.
         </p>
       </section>
 
       <section className="card space-y-3">
-        <h2 className="h2">Mapping</h2>
+        <h2 className="h2">Pemetaan kolom</h2>
         <p className="text-sm text-black/60 dark:text-white/60">
           {upload.mapping
-            ? `Confirmed mapping (profile ${upload.mapping.id}) by ${upload.mapping.confirmed_by}.`
+            ? `Pemetaan dikonfirmasi (profil ${upload.mapping.id}) oleh ${upload.mapping.confirmed_by}.`
             : upload.profile
-              ? `Prefilled from saved profile ${upload.profile.id} (confirmed by ${upload.profile.confirmed_by}).`
-              : "Prefilled from detector suggestions. Review every row before confirming."}
+              ? `Diisi dari profil tersimpan ${upload.profile.id} (dikonfirmasi oleh ${upload.profile.confirmed_by}).`
+              : "Diisi dari saran detektor. Periksa setiap baris sebelum konfirmasi."}
         </p>
         <div className="overflow-x-auto">
           <table className="tbl">
             <thead>
               <tr>
-                <th>Target field</th>
-                <th>Source column</th>
-                <th>Transform (JSON)</th>
-                <th>Confidence</th>
+                <th>Field template</th>
+                <th>Kolom sumber</th>
+                <th>Transformasi (JSON)</th>
+                <th>Keyakinan</th>
               </tr>
             </thead>
             <tbody>
@@ -203,7 +203,7 @@ export default function UploadDetailPage() {
                   </td>
                   <td>
                     {r.derived ? (
-                      <span className="text-xs italic">derived (no single source column)</span>
+                      <span className="text-xs italic">turunan (tanpa satu kolom sumber)</span>
                     ) : (
                       <select
                         className="input"
@@ -211,7 +211,7 @@ export default function UploadDetailPage() {
                         disabled={!editable}
                         onChange={(e) => updateRow(i, { source_column: e.target.value || null })}
                       >
-                        <option value="">— not mapped —</option>
+                        <option value="">— tidak dipetakan —</option>
                         {upload.headers.map((h) => (
                           <option key={h} value={h}>
                             {h}
@@ -238,7 +238,7 @@ export default function UploadDetailPage() {
         {editable && (
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1">
-              <span className="block text-sm font-medium">Confirmed by</span>
+              <span className="block text-sm font-medium">Dikonfirmasi oleh</span>
               <input
                 className="input w-72"
                 type="text"
@@ -248,7 +248,7 @@ export default function UploadDetailPage() {
               />
             </label>
             <button className="btn" onClick={confirmMapping} disabled={busy || !confirmedBy.trim()}>
-              {busy ? "Working…" : "Confirm mapping & validate"}
+              {busy ? "Memproses…" : "Konfirmasi pemetaan & validasi"}
             </button>
           </div>
         )}
@@ -256,9 +256,18 @@ export default function UploadDetailPage() {
 
       {validation && <ValidationPanel validation={validation} />}
 
+      {upload.engagement_id && upload.dataset_sha256 && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-green-600/40 bg-green-50 text-sm dark:bg-green-950/40">
+          <span>Data sudah tersimpan dan terkunci (SHA-256). Lanjutkan analisis di dashboard penugasan.</span>
+          <Link className="btn" href={`/engagements/${upload.engagement_id}`}>
+            Buka dashboard penugasan
+          </Link>
+        </div>
+      )}
+
       {canRunAudit(upload.status, upload.dataset_sha256) && (
         <section className="card space-y-3">
-          <h2 className="h2">Run audit</h2>
+          <h2 className="h2">Jalankan audit</h2>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {tests.map((t) => {
               const missing = t.required_roles.filter((role) => !(role in template.roles));
@@ -279,8 +288,8 @@ export default function UploadDetailPage() {
                     <span className="font-medium">{t.code}</span>
                     <span className="block text-xs text-black/60 dark:text-white/60">
                       {missing.length
-                        ? `template lacks role: ${missing.join(", ")}`
-                        : `roles: ${t.required_roles.join(", ") || "none"}`}
+                        ? `template tidak punya role: ${missing.join(", ")}`
+                        : `role: ${t.required_roles.join(", ") || "-"}`}
                     </span>
                   </span>
                 </label>
@@ -288,25 +297,25 @@ export default function UploadDetailPage() {
             })}
           </div>
           <button className="btn" onClick={runAudit} disabled={busy || selectedTests.length === 0}>
-            {busy ? "Starting…" : "Run audit"}
+            {busy ? "Memulai…" : "Jalankan audit"}
           </button>
         </section>
       )}
 
       <section className="card">
-        <h2 className="h2">Runs</h2>
+        <h2 className="h2">Riwayat run</h2>
         {runs.length === 0 ? (
-          <p className="text-sm">No runs yet.</p>
+          <p className="text-sm">Belum ada run.</p>
         ) : (
           <table className="tbl">
             <thead>
               <tr>
                 <th>Run</th>
                 <th>Status</th>
-                <th>Tests</th>
-                <th>Findings</th>
-                <th>Created</th>
-                <th>Finished</th>
+                <th>Tes</th>
+                <th>Temuan</th>
+                <th>Dibuat</th>
+                <th>Selesai</th>
               </tr>
             </thead>
             <tbody>
@@ -337,7 +346,7 @@ export default function UploadDetailPage() {
 function ValidationPanel({ validation }: { validation: ValidationSummary }) {
   return (
     <section className="card space-y-3">
-      <h2 className="h2">Validation (attempt {validation.attempt})</h2>
+      <h2 className="h2">Validasi (percobaan {validation.attempt})</h2>
       <div className="flex gap-4 text-sm">
         <span>
           <Badge value="error" /> {validation.errors}
@@ -350,17 +359,17 @@ function ValidationPanel({ validation }: { validation: ValidationSummary }) {
         </span>
       </div>
       {validation.errors > 0 && (
-        <p className="text-sm">Data was not ingested. Fix the mapping above and confirm again, or re-upload the file.</p>
+        <p className="text-sm">Data tidak disimpan. Perbaiki pemetaan di atas lalu konfirmasi lagi, atau unggah ulang file.</p>
       )}
       {validation.issues.length > 0 && (
         <div className="max-h-96 overflow-auto">
           <table className="tbl">
             <thead>
               <tr>
-                <th>Row</th>
+                <th>Baris</th>
                 <th>Field</th>
-                <th>Severity</th>
-                <th>Message</th>
+                <th>Tingkat</th>
+                <th>Pesan</th>
               </tr>
             </thead>
             <tbody>

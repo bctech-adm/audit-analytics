@@ -38,3 +38,11 @@ export function postJson<T>(path: string, body: unknown): Promise<T> {
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+export function patchJson<T>(path: string, body: unknown): Promise<T> {
+  return api<T>(path, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}

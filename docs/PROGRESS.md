@@ -1,6 +1,16 @@
 # Progress
 
 ## Current
+**Done (2026-11-30, branch `feat/je-testing`) — Phase 1 Journal Entry testing:**
+- Templates `general-ledger` v1 + `trial-balance` v1; engagements (client, period, materiality, K1–K10 params)
+- Tests `je_balance`, `je_risk_screening` (K1–K10), `tb_rollforward` (aux dataset `tb`, hash-pinned per run)
+- KKP Uji Jurnal export `GET /runs/{id}/kkp.xlsx` (JE-0/2/3/4/5/6, Data_GL flags, Legenda)
+- Web in Bahasa Indonesia: engagement list/create, engagement dashboard (KPI tiles, integrity/rollforward status, monthly SVG chart, K1–K10 bars filtering the risky-journal table with GL drill-down, rollforward table, params editor, run history)
+- Fixtures `scripts/fixtures/je/*_maju_bersama.csv` reproduce the sample KKP numbers (13 journals, 7 ≥1 criterion, 6 ≥2); `scripts/gen_je_sample.py` also makes a 50k-line GL (engine: 0.1 s)
+- Verified: `make lint`, `make test`, API/worker integration tests vs throwaway Postgres, `make smoke` (bank + JE flow)
+
+**Next (JE):** Phase 2 in-app JE-4/5 attribute testing + JE-6 findings register + sign-off (append-only); then Phase 3 fixed assets / AR / AP / inventory templates.
+
 **Done (2026-11-30):**
 - Foundation: SQL migrations (0001 schema + append-only triggers, 0002 write-once guards), seed template `bank-statement` v1, `docs/API.md`, `docs/DATA-MODEL.md`
 - Engine: reader/detector/transformer, validator (+balance continuity), Excel generator, 12 audit tests (duplicates, fuzzy_duplicates, benford, gaps, aging, stratification, summarization, outliers, sampling_random, sampling_mus, gaps_dates, join_match)
@@ -16,7 +26,7 @@
 1. Separate DB roles: run api/worker as non-owner (INSERT/SELECT + status UPDATE) so triggers can't be disabled
 2. Real auth (users/JWT) instead of one API key per tenant; web proxy currently injects a single key
 3. Stale-run reaper for runs stuck in `running` (worker crash)
-4. `join_match`: worker support for a second dataset (pass other upload id, record its hash instead of inline rows)
+4. `join_match`: switch to the new auxiliary-dataset mechanism (`datasets=["other"]`) instead of inline `other_rows`
 5. CI: add a Postgres service + `TEST_DATABASE_URL` so API/worker integration tests run in CI (they skip today)
 6. CLAUDE.md says tests return a "findings DataFrame"; implementation returns `list[Finding]` (per ENGINE.md) — align wording
 7. Optional LLM mapping suggestion (Phase 2, suggest-only)
@@ -25,5 +35,6 @@
 - Expected data scale (rows/file) still unknown — validation of 100k rows takes ~1s
 
 ## History (last 3 sessions)
+- 2026-11-30: JE testing (GL/TB, engagements, K1–K10, rollforward, KKP export, Indonesian dashboard)
 - 2026-11-30: foundation → engine/api/worker/web in parallel → integration, smoke E2E, integrity fixes
 - 2026-11-30: project scaffolded & documented

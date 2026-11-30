@@ -107,7 +107,8 @@ Response:
 Read-only view of `raw_rows` (row_index filter overrides paging; limit ≤ 1000). For drill-down.
 
 ### `POST /uploads/{id}/audit` → 202 `{"run_id": "...", "status": "queued"}`
-Body (all optional): `{"test_codes": ["duplicates","benford","gaps"], "params": {"benford": {"mad_threshold": 0.015}}}`.
+Body (all optional): `{"test_codes": ["duplicates","benford","gaps"], "params": {"benford": {"mad_threshold": 0.015}}, "datasets": {"tb": "<upload id>"}}`.
+Engagement GL uploads: `datasets.tb` defaults to the latest ingested `trial-balance` upload of the engagement; with a TB and default codes, `tb_rollforward` is added. `je_risk_screening` params = engagement-derived (window, PM) ← `screening_params` ← request. Test needing a dataset not supplied → 400; dataset not ingested → 409. Resolved params and pinned datasets are stored on the run.
 Default `test_codes` = template `default_tests`. Unknown code → 400. Test needing a role the template lacks → 400.
 Creates `audit_runs` (status `queued`, resolved `roles` = template roles, params), upload → `processing`,
 enqueues RQ job `worker.jobs.run_audit_job(run_id)` on queue `audit`, audit_log `audit.enqueue`.
@@ -128,6 +129,15 @@ enqueues RQ job `worker.jobs.run_audit_job(run_id)` on queue `audit`, audit_log 
 
 ### `GET /runs/{id}/findings.csv` → 200 `text/csv`
 Columns: `id,test_code,severity,summary,row_refs,data` (row_refs `;`-joined, data as JSON). For export.
+
+### `GET /runs/{id}/kkp.xlsx` → 200 xlsx
+KKP Uji Jurnal workbook (JE-0, JE-2, JE-3, JE-4 prefilled with priority journals, JE-5, JE-6, Data_GL with K1–K10 flags, Legenda). Needs a `done` run with `je_risk_screening` (else 409); re-verifies the GL dataset hash; logged `report.export`.
+
+### Engagements
+- `POST /engagements` → 201 `{client_name, period_start, period_end, balance_date?, overall_materiality?, performance_materiality?, screening_params?}`; unknown screening keys → 400.
+- `GET /engagements` → 200 list · `GET /engagements/{id}` → 200 (+ `effective_screening_params`) · `PATCH /engagements/{id}` → 200 (logged with before/after).
+- `GET /engagements/{id}/overview` → 200 `{engagement, uploads[+template_code], runs, latest_run (latest done GL run), summaries: {test_code: summary finding}}` (dashboard).
+- `POST /uploads` accepts optional form field `engagement_id`; `GET /uploads?engagement_id=`.
 
 ### `GET /audit-log?upload_id=<id>&run_id=<id>&limit=200` → 200 `[AuditLogEntry]`
 `{id, action, actor, upload_id, run_id, params, result, created_at}` ordered by id, tenant-scoped.

@@ -80,7 +80,7 @@ export default function RunPage() {
     return (
       <div>
         <ErrorBox message={error} />
-        {!error && <p className="text-sm">Loading…</p>}
+        {!error && <p className="text-sm">Memuat…</p>}
       </div>
     );
   }
@@ -103,30 +103,30 @@ export default function RunPage() {
       <section className="card space-y-1">
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <Badge value={run.status} />
-          {!isFinal(run.status) && <span className="text-xs">refreshing every 2s…</span>}
-          <span>Tests: {run.test_codes.join(", ")}</span>
-          <span>Created: {formatDate(run.created_at)}</span>
-          <span>Started: {formatDate(run.started_at)}</span>
-          <span>Finished: {formatDate(run.finished_at)}</span>
+          {!isFinal(run.status) && <span className="text-xs">memperbarui tiap 2 detik…</span>}
+          <span>Tes: {run.test_codes.join(", ")}</span>
+          <span>Dibuat: {formatDate(run.created_at)}</span>
+          <span>Mulai: {formatDate(run.started_at)}</span>
+          <span>Selesai: {formatDate(run.finished_at)}</span>
         </div>
-        <Hash label="dataset_sha256 (integrity)" value={run.dataset_sha256} />
+        <Hash label="dataset_sha256 (integritas)" value={run.dataset_sha256} />
         <div className="text-sm">
-          <span className="text-black/60 dark:text-white/60">Roles: </span>
+          <span className="text-black/60 dark:text-white/60">Role: </span>
           <span className="mono">{JSON.stringify(run.roles)}</span>
         </div>
-        {run.error && <p className="text-sm text-red-700 dark:text-red-300">Error: {run.error}</p>}
+        {run.error && <p className="text-sm text-red-700 dark:text-red-300">Galat: {run.error}</p>}
       </section>
 
       {run.summary.length > 0 && (
         <section className="card">
-          <h2 className="h2">Summary</h2>
+          <h2 className="h2">Ringkasan</h2>
           <div className="space-y-2">
             {run.summary.map((s) => (
               <div key={s.test_code} className="grid grid-cols-[10rem_1fr_auto] items-center gap-3 text-sm">
                 <button
                   className="truncate text-left font-medium hover:underline"
                   onClick={() => setTestFilter(s.test_code)}
-                  title="Filter findings by this test"
+                  title="Saring temuan berdasarkan tes ini"
                 >
                   {s.test_code}
                 </button>
@@ -162,7 +162,7 @@ export default function RunPage() {
             </h2>
             <div className="flex items-center gap-3">
               <select className="input" value={testFilter} onChange={(e) => setTestFilter(e.target.value)}>
-                <option value="">All tests</option>
+                <option value="">Semua tes</option>
                 {run.test_codes.map((c) => (
                   <option key={c} value={c}>
                     {c}
@@ -175,16 +175,16 @@ export default function RunPage() {
             </div>
           </div>
           {visible.length === 0 ? (
-            <p className="text-sm">No findings.</p>
+            <p className="text-sm">Tidak ada temuan.</p>
           ) : (
             <div className="max-h-[28rem] overflow-auto">
               <table className="tbl">
                 <thead>
                   <tr>
-                    <th>Test</th>
-                    <th>Severity</th>
-                    <th>Summary</th>
-                    <th>Rows</th>
+                    <th>Tes</th>
+                    <th>Tingkat</th>
+                    <th>Ringkasan</th>
+                    <th>Baris</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -218,9 +218,9 @@ export default function RunPage() {
             {JSON.stringify(selected.data, null, 2)}
           </pre>
           {drillRows === null ? (
-            <p className="text-sm">Loading rows…</p>
+            <p className="text-sm">Memuat baris…</p>
           ) : drillRows.length === 0 ? (
-            <p className="text-sm">This finding references no rows.</p>
+            <p className="text-sm">Temuan ini tidak merujuk baris data.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="tbl">
@@ -249,19 +249,19 @@ export default function RunPage() {
       )}
 
       <section className="card">
-        <h2 className="h2">Audit log</h2>
+        <h2 className="h2">Jejak audit (audit log)</h2>
         {log.length === 0 ? (
-          <p className="text-sm">No entries.</p>
+          <p className="text-sm">Belum ada entri.</p>
         ) : (
           <div className="max-h-96 overflow-auto">
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Time</th>
-                  <th>Action</th>
-                  <th>Actor</th>
-                  <th>Params</th>
-                  <th>Result</th>
+                  <th>Waktu</th>
+                  <th>Aksi</th>
+                  <th>Pelaku</th>
+                  <th>Parameter</th>
+                  <th>Hasil</th>
                 </tr>
               </thead>
               <tbody>

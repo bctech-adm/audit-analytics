@@ -23,6 +23,18 @@ A test declares the roles it needs; the engine refuses to run it if the template
 | `gaps_dates` | date | missing/duplicate periods |
 | `join_match` | id across 2 datasets | unmatched records (e.g. payment↔invoice) |
 
+## Journal-entry testing (KKP Uji Jurnal, SA 240)
+Template `general-ledger` v1 (roles `id, date`=posting date`, account, account_name, debit, credit, description, created_by, approved_by, source`) + `trial-balance` v1 (roles `account, account_name, opening, closing`; Dr +, Cr −).
+
+| code | needs | what it finds |
+|---|---|---|
+| `je_balance` | id, debit, credit (+date) | JE-2A: total Dr = Cr, unbalanced journals, posting range, monthly volume (`kind=summary` + `kind=unbalanced_journal`) |
+| `je_risk_screening` | id, date, account, debit, credit (+description, created_by, approved_by, source) | JE-3: K1–K10 per line, journal hits a criterion if any line does (`kind=summary` with per-criterion counts/values + one `kind=journal` per flagged journal, warning when ≥ `priority_min_criteria`) |
+| `tb_rollforward` | account, debit, credit + **dataset `tb`** | JE-2B: TB opening + GL movements = TB closing per account; error when \|diff\| ≥ 1 or account missing in TB |
+
+K1 manual→revenue prefix · K2 posting date in [window_start, window_end] · K3 maker in unusual_users · K4 weekend posting · K5 line value multiple of round_multiple · K6 blank description · K7 estimate-account prefix · K8 maker = approver · K9 line ≥ performance materiality · K10 auditor-defined Dr-prefix/Cr-prefix pairs (debit lines flagged). Disabled criteria (missing params/roles) report `used: false`. Line value = debit + credit (as in the KKP).
+Auxiliary datasets: `@register(..., datasets=["tb"])`; the engine passes `params["_datasets"][name] = (df, roles)` (never persisted). Reference fixture: `scripts/fixtures/je/*_maju_bersama.csv` reproduces the sample KKP numbers.
+
 ## Adding a test
 1. New file `tests/<code>.py` with the pure-function contract (see ENGINE.md).
 2. `@register("<code>")` and declare `REQUIRED_ROLES`.
@@ -37,5 +49,6 @@ A test declares the roles it needs; the engine refuses to run it if the template
   `fuzzy_duplicates` threshold=90, max_names=2000 · `aging` as_of (default max date), buckets=[30,60,90] ·
   `stratification` bands or n_bands=5 · `summarization` max_groups=500 · `outliers` method=iqr|zscore, k=1.5, z=3 ·
   `sampling_random` n=25, seed=42 · `sampling_mus` n=25 or interval, seed=42 ·
-  `gaps_dates` period=day|month, report_duplicates=false · `join_match` other_rows, other_id_key="id" (no `other_rows` -> no findings).
+  `gaps_dates` period=day|month, report_duplicates=false · `join_match` other_rows, other_id_key="id" (no `other_rows` -> no findings) ·
+  `je_balance` tolerance=0.01 · `tb_rollforward` tolerance=1 · `je_risk_screening` see `DEFAULTS` in the module (with an engagement the API derives window = period_end −3/+15 days and PM, then applies `engagements.screening_params`).
 - Roles: `fuzzy_duplicates` uses only `party` (amount ignored); `summarization`/`aging` use `amount` if mapped; `join_match` needs `id` here, the second dataset comes via params.

@@ -44,3 +44,7 @@ One line per decision. Claude reads this before asking questions and must not re
 | 2026-11-30 | Charts = hand-written SVG components, still no chart library | Keeps the "no UI/chart libs" decision |
 | 2026-11-30 | UI language switched to Bahasa Indonesia (supersedes "English UI") | Users are Indonesian auditors; KKP terminology |
 | 2026-11-30 | Fixtures: fictitious GL/TB derived from the PT Maju Bersama sample (same anomalies, numbers must match the KKP) + a large generated GL for perf | Known expected results for tests & smoke |
+| 2026-11-30 | Auxiliary datasets per test (`register(datasets=[...])`, `audit_runs.datasets` pinned by hash at enqueue, worker re-verifies each) | Rollforward needs GL + TB in one repeatable run; also unblocks join_match (TODO #4) |
+| 2026-11-30 | GL run in an engagement auto-uses the latest ingested TB and adds `tb_rollforward`; K2 default window = period_end −3 / +15 days | Matches the sample KKP (28 Dec – 15 Jan); zero-config for the common case |
+| 2026-11-30 | Test summaries are findings with `data.kind = "summary"` (detail rows `kind = journal/rollforward/unbalanced_journal`) | No schema change; dashboard reads one finding per test |
+| 2026-11-30 | KKP export generated on demand from persisted findings + re-verified GL dataset; logged `report.export` with workbook sha256 | Workbook always reproducible from the audited run |

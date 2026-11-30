@@ -3,6 +3,12 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --series: #2370cd; /* single-series sequential blue (dataviz default, step 500) */
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-critical: #dc3c3d;
+  --muted: rgb(0 0 0 / 0.55);
+  --grid: rgb(0 0 0 / 0.08);
 }
 
 @theme inline {
@@ -14,6 +20,9 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    --series: #519ced; /* step 350: clears contrast on the dark surface */
+    --muted: rgb(255 255 255 / 0.6);
+    --grid: rgb(255 255 255 / 0.1);
   }
 }
 
@@ -50,5 +59,14 @@ body {
   }
   .h2 {
     @apply mb-3 text-lg font-semibold;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-black/15 px-2 py-0.5 text-xs hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10;
+  }
+  .chip-on {
+    @apply border-foreground bg-foreground text-background hover:bg-foreground;
   }
 }

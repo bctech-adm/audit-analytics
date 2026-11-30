@@ -14,6 +14,7 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 | `raw_rows` | ingested canonical rows `(upload_id, row_index, data jsonb)` | **append-only (trigger)** |
 | `audit_runs` | one audit run: `test_codes`, `params`, resolved `roles`, `status`, verified `dataset_sha256` | status updates only |
 | `audit_findings` | `test_code, severity, summary, row_refs, data` | insert-only |
+| `engagements` | client, `period_start/end`, `balance_date`, `overall_materiality`, `performance_materiality`, `screening_params` (je_risk_screening overrides) | editable, every change logged `engagement.update` with before/after; no delete |
 | `audit_log` | every import/mapping/validation/ingest/test: `action, actor, params, result` | **append-only (trigger)** |
 
 ## Integrity
@@ -21,10 +22,11 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 - Ingested dataset: `uploads.dataset_sha256 = hash_records(raw_rows.data in row_index order)`; the worker recomputes it before each run and stores the verified value on `audit_runs.dataset_sha256`.
 - `raw_rows` / `audit_log`: `UPDATE`, `DELETE`, `TRUNCATE` raise an exception (`forbid_mutation()` trigger).
 - `0002_write_once_guards.sql`: templates, template_fields, mapping_profiles, mapping_rules, validation_results, audit_findings reject UPDATE/DELETE; uploads keep original-file metadata immutable and `dataset_sha256`/`row_count` write-once; audit_runs keep test_codes/params/roles and the verified hash immutable; uploads/audit_runs cannot be deleted.
+- `0003_engagements.sql`: `uploads.engagement_id` (immutable once set), `audit_runs.datasets` = `{name: {upload_id, dataset_sha256, template_code, roles}}` pinned at enqueue and immutable; the worker re-verifies every dataset hash (main + auxiliary) before running.
 - Known gap: app and migrations use the same DB role (table owner), which could disable triggers. Production should run api/worker as a non-owner role with INSERT/SELECT (+ status UPDATE) only.
 
 ## Row format
 See `API.md` → "Stored row format".
 
 ## Audit-log actions
-`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`.
+`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `report.export` (sha256 of the generated workbook).

@@ -20,11 +20,26 @@ const TONES: Record<string, string> = {
   error: RED,
 };
 
-/** Colored pill for an upload/run status or a severity. */
+const LABELS: Record<string, string> = {
+  uploaded: "diunggah",
+  queued: "antre",
+  mapping: "pemetaan",
+  validating: "validasi",
+  processing: "diproses",
+  running: "berjalan",
+  ingested: "tersimpan",
+  done: "selesai",
+  failed: "gagal",
+  error: "error",
+  warning: "peringatan",
+  info: "info",
+};
+
+/** Colored pill for an upload/run status or a severity (label in Indonesian). */
 export function Badge({ value }: { value: string }) {
   return (
     <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${TONES[value] ?? NEUTRAL}`}>
-      {value}
+      {LABELS[value] ?? value}
     </span>
   );
 }
@@ -43,6 +58,55 @@ export function Hash({ label, value }: { label: string; value: string | null | u
     <div className="text-sm">
       <span className="text-black/60 dark:text-white/60">{label}: </span>
       <span className="mono">{value ?? "-"}</span>
+    </div>
+  );
+}
+
+type Status = "good" | "warning" | "critical" | "none";
+const STATUS_ICON: Record<Status, string> = { good: "✓", warning: "!", critical: "✕", none: "–" };
+const STATUS_COLOR: Record<Status, string> = {
+  good: "var(--status-good)",
+  warning: "var(--status-warning)",
+  critical: "var(--status-critical)",
+  none: "var(--muted)",
+};
+
+/** Status = colored icon + text label (never color alone). */
+export function StatusLine({ status, children }: { status: Status; children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-start gap-2 text-sm">
+      <span
+        aria-hidden
+        className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
+        style={{ background: STATUS_COLOR[status] }}
+      >
+        {STATUS_ICON[status]}
+      </span>
+      <span>{children}</span>
+    </span>
+  );
+}
+
+/** KPI tile: label, hero value, optional sub-line and status. */
+export function StatTile({
+  label,
+  value,
+  sub,
+  status,
+}: {
+  label: string;
+  value: React.ReactNode;
+  sub?: React.ReactNode;
+  status?: Status;
+}) {
+  return (
+    <div className="card flex flex-col gap-1">
+      <span className="muted text-xs font-medium uppercase tracking-wide">{label}</span>
+      <span className="text-2xl font-semibold tabular-nums">{value}</span>
+      {sub && <span className="muted text-xs">{sub}</span>}
+      {status && status !== "none" && (
+        <span className="mt-1 h-1 w-10 rounded-full" style={{ background: STATUS_COLOR[status] }} aria-hidden />
+      )}
     </div>
   );
 }
