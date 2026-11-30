@@ -1,0 +1,24 @@
+[project]
+name = "audit-worker"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "rq>=1.16",
+    "redis>=5.0",
+    "psycopg[binary]>=3.2",
+    "polars>=1.0",
+    "audit-engine",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[tool.uv.sources]
+audit-engine = { path = "../engine", editable = true }
+
+[tool.ruff]
+line-length = 100
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

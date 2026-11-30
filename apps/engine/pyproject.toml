@@ -1,0 +1,22 @@
+[project]
+name = "audit-engine"
+version = "0.1.0"
+description = "Core audit-analytics engine (templates, mapping, validation, tests, integrity)"
+requires-python = ">=3.12"
+dependencies = [
+    "polars>=1.0",
+    "pandas>=2.2",
+    "numpy>=2.0",
+    "openpyxl>=3.1",   # Excel template generation
+    "rapidfuzz>=3.0",  # fuzzy matching for mapping + fuzzy_duplicates
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[tool.ruff]
+line-length = 100
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

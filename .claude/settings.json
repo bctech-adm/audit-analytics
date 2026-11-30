@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/node_modules/**)",
+      "Read(./**/.venv/**)",
+      "Read(./**/.next/**)",
+      "Read(./**/dist/**)",
+      "Read(./**/build/**)",
+      "Read(./**/*.lock)",
+      "Read(./**/uv.lock)"
+    ]
+  }
+}

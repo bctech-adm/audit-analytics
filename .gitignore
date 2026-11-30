@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.next/
+dist/
+build/
+coverage/
+__pycache__/
+*.pyc
+.venv/
+.dart_tool/
+.idea/
+.vscode/
+.DS_Store
+*.log
+.claude/settings.local.json

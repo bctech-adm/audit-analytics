@@ -1,0 +1,58 @@
+name: "audit-analytics"
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: ghcr.io/${GHCR_OWNER:-owner}/audit-analytics-api:${IMAGE_TAG:-latest}
+    env_file: .env
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    # ports: ["8000:8000"]   # expose only via reverse proxy on VPS
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    image: ghcr.io/${GHCR_OWNER:-owner}/audit-analytics-worker:${IMAGE_TAG:-latest}
+    env_file: .env
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+
+  web:
+    build: ./apps/web
+    image: ghcr.io/${GHCR_OWNER:-owner}/audit-analytics-web:${IMAGE_TAG:-latest}
+    env_file: .env
+    restart: unless-stopped
+    depends_on: [api]
+    # ports: ["3000:3000"]
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+
+volumes:
+  db_data:
+  redis_data:

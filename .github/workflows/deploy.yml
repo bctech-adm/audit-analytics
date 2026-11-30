@@ -1,0 +1,50 @@
+name: Deploy
+
+# staging branch -> staging env ; tag v* -> production env (add required reviewers on the
+# "production" environment in GitHub settings for manual approval)
+on:
+  push:
+    branches: [staging]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'production' || 'staging' }}
+    env:
+      OWNER: ${{ github.repository_owner }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build & push (api, worker, web)
+        run: |
+          # api/worker need repo-root context (shared engine path dep); web is self-contained
+          for app in api worker web; do
+            IMG="ghcr.io/$OWNER/audit-analytics-$app"
+            if [ "$app" = "web" ]; then CTX="apps/web"; else CTX="."; fi
+            docker build -f "apps/$app/Dockerfile" -t "$IMG:$TAG" -t "$IMG:${{ github.sha }}" "$CTX"
+            docker push "$IMG:$TAG"
+            docker push "$IMG:${{ github.sha }}"
+          done
+
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          SSH_HOST: ${{ secrets.VPS_HOST }}
+          SSH_USER: ${{ secrets.VPS_USER }}
+          APP_DIR: ${{ vars.APP_DIR }}   # e.g. /srv/clients/<client>/<project>
+        run: |
+          install -m 600 /dev/null key && echo "$SSH_KEY" > key
+          ssh-keyscan -H "$SSH_HOST" >> known_hosts
+          ssh -i key -o UserKnownHostsFile=known_hosts "$SSH_USER@$SSH_HOST" \
+            "cd $APP_DIR && IMAGE_TAG=$TAG docker compose pull && IMAGE_TAG=$TAG docker compose up -d --remove-orphans && docker image prune -f"
+          rm -f key
