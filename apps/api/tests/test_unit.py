@@ -1,0 +1,212 @@
+"""Pure unit tests: no DB, no Redis."""
+
+from __future__ import annotations
+
+import io
+import math
+import os
+import stat
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db, ingest, storage
+from app.auth import get_conn
+from app.main import app
+from app.routes.runs import findings_csv
+from app.routes.templates import FieldIn, TemplateIn, check_template
+
+FIELDS = [
+    {"key": "transaction_date", "data_type": "date"},
+    {"key": "amount", "data_type": "currency"},
+    {"key": "qty", "data_type": "number"},
+    {"key": "description", "data_type": "text"},
+    {"key": "flag", "data_type": "bool"},
+]
+HEADERS = ["Tanggal", "Keterangan", "Debit", "Kredit"]
+KEYS = ["transaction_date", "description", "amount", "direction"]
+
+
+def test_hash_api_key_is_sha256_hex():
+    h = db.hash_api_key("dev-api-key")
+    assert len(h) == 64 and h == db.hash_api_key("dev-api-key")
+    assert h != db.hash_api_key("other")
+
+
+def test_to_record_stored_row_format():
+    row = {
+        "transaction_date": date(2026, 1, 2),
+        "amount": 1500000,
+        "qty": float("nan"),
+        "description": "TRSF",
+        "flag": True,
+    }
+    assert ingest.to_record(row, FIELDS) == {
+        "transaction_date": "2026-01-02",
+        "amount": 1500000.0,
+        "qty": None,
+        "description": "TRSF",
+        "flag": True,
+    }
+
+
+def test_to_record_nulls_and_missing_keys():
+    rec = ingest.to_record({"amount": None}, FIELDS)
+    assert rec == {k["key"]: None for k in FIELDS}
+    assert isinstance(ingest.to_record({"amount": 5}, FIELDS)["amount"], float)
+    assert ingest.to_record({"amount": math.inf}, FIELDS)["amount"] is None
+
+
+def _rule(src, target, **transform):
+    return {"source_column": src, "target_field": target, "transform": transform}
+
+
+def test_check_rules_accepts_valid_rules():
+    ingest.check_rules(
+        [
+            _rule("Tanggal", "transaction_date", kind="date", format="%d/%m/%Y"),
+            _rule("Keterangan", "description", kind="rename"),
+            _rule(None, "amount", kind="debit_credit_amount", debit="Debit", credit="Kredit"),
+            _rule(None, "direction", kind="debit_credit_direction", debit="Debit", credit="Kredit"),
+        ],
+        HEADERS,
+        KEYS,
+    )
+
+
+@pytest.mark.parametrize(
+    "rules,msg",
+    [
+        ([], "empty"),
+        ([_rule("Tanggal", "transaction_date", kind="explode")], "unknown transform kind"),
+        ([_rule("Tanggal", "nope", kind="rename")], "unknown target"),
+        ([_rule("Nope", "description", kind="rename")], "source column not found"),
+        ([_rule(None, "description", kind="rename")], "source column not found"),
+        (
+            [_rule(None, "amount", kind="debit_credit_amount", debit="Debit", credit="X")],
+            "source column not found",
+        ),
+        ([_rule("Tanggal", "transaction_date", kind="date")], "needs a format"),
+        ([_rule("Keterangan", "description", kind="map")], "needs values"),
+        (
+            [
+                _rule("Keterangan", "description", kind="rename"),
+                _rule("Tanggal", "description", kind="rename"),
+            ],
+            "duplicate target",
+        ),
+    ],
+)
+def test_check_rules_rejects(rules, msg):
+    with pytest.raises(ingest.BadRule, match=msg):
+        ingest.check_rules(rules, HEADERS, KEYS)
+
+
+def test_summarize_counts_and_caps():
+    issues = [{"severity": "error"}, {"severity": "warning"}, {"severity": "warning"}]
+    s = ingest.summarize(2, issues, cap=1)
+    assert (s["attempt"], s["errors"], s["warnings"], s["infos"]) == (2, 1, 2, 0)
+    assert len(s["issues"]) == 1
+
+
+def _tpl(**kw):
+    base = {
+        "code": "x",
+        "name": "X",
+        "roles": {"amount": "amount"},
+        "default_tests": ["benford"],
+        "fields": [FieldIn(key="amount", data_type="currency")],
+    }
+    base.update(kw)
+    return TemplateIn(**base)
+
+
+def test_check_template_ok():
+    check_template(_tpl())
+
+
+@pytest.mark.parametrize(
+    "kw,msg",
+    [
+        (
+            {"fields": [FieldIn(key="a", data_type="text"), FieldIn(key="a", data_type="text")]},
+            "unique",
+        ),
+        ({"fields": [FieldIn(key="amount", data_type="money")]}, "data_type"),
+        ({"roles": {"amount": "nope"}}, "unknown field"),
+        ({"default_tests": ["nope"]}, "unknown test"),
+        ({"fields": [FieldIn(key="amount", data_type="currency", rules={"mni": 0})]}, "rule"),
+        ({"cross_rules": [{"kind": "nope"}]}, "cross-rule"),
+    ],
+)
+def test_check_template_rejects(kw, msg):
+    with pytest.raises(ValueError, match=msg):
+        check_template(_tpl(**kw))
+
+
+def test_findings_csv():
+    out = findings_csv(
+        [
+            {
+                "id": 1,
+                "test_code": "duplicates",
+                "severity": "warning",
+                "summary": "dup, x",
+                "row_refs": [3, 7],
+                "data": {"b": 1, "a": "z"},
+            }
+        ]
+    )
+    lines = out.splitlines()
+    assert lines[0] == "id,test_code,severity,summary,row_refs,data"
+    assert lines[1] == '1,duplicates,warning,"dup, x",3;7,"{""a"": ""z"", ""b"": 1}"'
+
+
+def test_storage_write_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
+    import uuid
+
+    uid = uuid.uuid4()
+    path, sha, size = storage.store_upload(io.BytesIO(b"a;b\n1;2\n"), uid, ".csv")
+    assert path.parent == tmp_path / str(uid)
+    assert path.name == f"{sha}.csv" and size == 8
+    assert not os.stat(path).st_mode & stat.S_IWUSR
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+    with pytest.raises(FileExistsError):  # same upload id can never be written twice
+        storage.store_upload(io.BytesIO(b"x"), uid, ".csv")
+
+
+def test_storage_rejects_big_and_bad_ext(tmp_path, monkeypatch):
+    import uuid
+
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    uid = uuid.uuid4()
+    with pytest.raises(storage.StorageError, match="MAX_UPLOAD_MB"):
+        storage.store_upload(io.BytesIO(b"x" * (1024 * 1024 + 1)), uid, ".csv")
+    assert not (tmp_path / str(uid)).exists()
+    with pytest.raises(storage.StorageError):
+        storage.file_ext("data.xls")
+    assert storage.file_ext("DATA.XLSX") == ".xlsx"
+
+
+class _FakeConn:
+    def execute(self, *a, **k):
+        return self
+
+    def fetchone(self):
+        return None
+
+
+def test_health_and_auth_401_without_db():
+    app.dependency_overrides[get_conn] = lambda: _FakeConn()
+    try:
+        client = TestClient(app)  # no lifespan: no DB needed
+        assert client.get("/health").json() == {"status": "ok"}
+        r = client.get("/templates")
+        assert r.status_code == 401 and r.json() == {"detail": "invalid api key"}
+        r = client.get("/templates", headers={"X-API-Key": "wrong"})
+        assert r.status_code == 401
+    finally:
+        app.dependency_overrides.clear()

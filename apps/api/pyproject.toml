@@ -9,6 +9,7 @@ dependencies = [
     "redis>=5.0",
     "rq>=1.16",
     "audit-engine",
+    "python-multipart>=0.0.34",
 ]
 
 [dependency-groups]

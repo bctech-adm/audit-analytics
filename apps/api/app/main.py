@@ -1,14 +1,46 @@
-"""FastAPI entrypoint. Thin layer: it enqueues audit runs, never runs them.
-
-Routes are stubs to be filled following docs/WORKFLOW.md. Keep heavy work in
-the worker; the API only validates requests, persists, and enqueues.
-"""
+"""FastAPI entrypoint (docs/API.md). Thin layer: it enqueues audit runs, never runs them."""
 
 from __future__ import annotations
 
+import logging
+import os
+import time
+from contextlib import asynccontextmanager
+
+import psycopg
 from fastapi import FastAPI
 
-app = FastAPI(title="audit-analytics API")
+from app import db
+from app.routes import runs, templates, uploads
+
+log = logging.getLogger("audit_api")
+
+DB_CONNECT_TIMEOUT_S = 30
+
+
+def connect_with_retry(timeout_s: float = DB_CONNECT_TIMEOUT_S) -> psycopg.Connection:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            return db.connect()
+        except psycopg.OperationalError:
+            if time.monotonic() >= deadline:
+                raise
+            log.warning("database not ready, retrying")
+            time.sleep(1)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    with connect_with_retry() as conn:
+        applied = db.migrate(conn)
+        if applied:
+            log.info("applied migrations: %s", applied)
+        db.seed(conn, os.environ.get("SEED_API_KEY", "dev-api-key"))
+    yield
+
+
+app = FastAPI(title="audit-analytics API", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -16,11 +48,6 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-# --- Stubs (see docs/WORKFLOW.md) ------------------------------------------
-# POST /templates                 create a template definition
-# GET  /templates/{id}/excel      download the guided Excel (engine.templates.generator)
-# POST /uploads                   receive file/API payload -> store original + hash
-# POST /uploads/{id}/mapping      save confirmed mapping profile, transform, validate
-# POST /uploads/{id}/audit        enqueue an audit run (returns run_id)
-# GET  /runs/{id}                 run status + findings summary
-# ---------------------------------------------------------------------------
+app.include_router(templates.router)
+app.include_router(uploads.router)
+app.include_router(runs.router)
