@@ -19,7 +19,7 @@ def gaps(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
     """
     col = roles["id"]
     s = df.get_column(col).cast(pl.Utf8)
-    if (prefix := params.get("prefix_strip")):
+    if prefix := params.get("prefix_strip"):
         s = s.str.replace_all(prefix, "")
     nums = s.str.extract(r"(\d+)").cast(pl.Int64, strict=False).drop_nulls().unique().sort()
     if nums.len() < 2:

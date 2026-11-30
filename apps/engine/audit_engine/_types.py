@@ -27,7 +27,7 @@ class Finding:
     severity: Severity
     summary: str
     row_refs: list[int] = field(default_factory=list)  # row_index values in raw_rows
-    data: dict = field(default_factory=dict)            # test-specific detail (e.g. digit stats)
+    data: dict = field(default_factory=dict)  # test-specific detail (e.g. digit stats)
 
 
 @dataclass

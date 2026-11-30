@@ -3,6 +3,32 @@
 Add new tests here so they self-register when audit_engine is imported.
 """
 
-from audit_engine.tests import benford, duplicates, gaps  # noqa: F401
+from audit_engine.tests import (
+    aging,
+    benford,
+    duplicates,
+    fuzzy_duplicates,
+    gaps,
+    gaps_dates,
+    join_match,
+    outliers,
+    sampling_mus,
+    sampling_random,
+    stratification,
+    summarization,
+)
 
-__all__ = ["benford", "duplicates", "gaps"]
+__all__ = [
+    "aging",
+    "benford",
+    "duplicates",
+    "fuzzy_duplicates",
+    "gaps",
+    "gaps_dates",
+    "join_match",
+    "outliers",
+    "sampling_mus",
+    "sampling_random",
+    "stratification",
+    "summarization",
+]

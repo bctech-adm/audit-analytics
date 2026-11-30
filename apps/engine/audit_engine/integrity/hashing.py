@@ -36,7 +36,9 @@ def hash_dataset(df: pl.DataFrame) -> str:
 
 def canonical_record_line(record: dict) -> str:
     """One canonical JSON line for a stored row (sorted keys, no whitespace)."""
-    return json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return json.dumps(
+        record, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    )
 
 
 def hash_records(records: list[dict]) -> str:

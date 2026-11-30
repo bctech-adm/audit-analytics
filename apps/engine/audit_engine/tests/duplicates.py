@@ -25,9 +25,9 @@ def duplicates(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
     idx = params.get("row_index_col", "row_index")
     has_idx = idx in df.columns
 
-    dupes = (
-        df.with_row_index("__i") if not has_idx else df
-    ).filter(pl.struct(cols).is_duplicated())
+    dupes = (df.with_row_index("__i") if not has_idx else df).filter(
+        pl.struct(cols).is_duplicated()
+    )
 
     if dupes.height == 0:
         return []

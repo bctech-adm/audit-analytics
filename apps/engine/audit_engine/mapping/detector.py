@@ -11,16 +11,90 @@ once a human confirms it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from datetime import datetime
+
+from rapidfuzz import fuzz
 
 # Extend per domain; keys are canonical field keys, values are known aliases.
 SYNONYMS: dict[str, list[str]] = {
-    "transaction_date": ["tanggal", "tgl", "date", "trx date", "posting date"],
-    "amount": ["nominal", "jumlah", "amount", "value"],
-    "debit": ["debit", "debet", "dr"],
-    "credit": ["credit", "kredit", "cr"],
-    "description": ["keterangan", "uraian", "description", "memo", "narasi"],
-    "doc_no": ["no bukti", "no faktur", "ref", "reference", "doc no", "no"],
+    "transaction_date": [
+        "tanggal",
+        "tgl",
+        "date",
+        "trx date",
+        "posting date",
+        "tgl transaksi",
+        "tanggal transaksi",
+        "transaction date",
+        "tgl posting",
+        "tanggal posting",
+        "value date",
+    ],
+    "amount": ["nominal", "jumlah", "amount", "value", "nilai", "nominal transaksi"],
+    "debit": ["debit", "debet", "dr", "db", "mutasi debit", "debit amount"],
+    "credit": ["credit", "kredit", "cr", "kr", "mutasi kredit", "credit amount"],
+    "description": [
+        "keterangan",
+        "uraian",
+        "description",
+        "memo",
+        "narasi",
+        "remark",
+        "remarks",
+        "berita",
+        "deskripsi",
+        "detail transaksi",
+        "narrative",
+    ],
+    "doc_no": [
+        "no bukti",
+        "no faktur",
+        "ref",
+        "reference",
+        "doc no",
+        "no",
+        "no ref",
+        "no referensi",
+        "nomor referensi",
+        "nomor ref",
+        "referensi",
+        "ref no",
+        "reference no",
+        "no transaksi",
+        "no trx",
+        "trx id",
+        "nomor bukti",
+    ],
+    "counterparty": [
+        "pihak",
+        "pihak lawan",
+        "lawan",
+        "counterparty",
+        "beneficiary",
+        "penerima",
+        "nama pihak",
+        "rekanan",
+        "nama lawan transaksi",
+        "party",
+    ],
+    "direction": [
+        "jenis",
+        "db/cr",
+        "dc",
+        "d/k",
+        "dk",
+        "tipe",
+        "type",
+        "jenis transaksi",
+        "debit/credit",
+        "debit/kredit",
+        "db cr",
+        "cr/db",
+        "mutasi",
+    ],
+    "balance": ["saldo", "balance", "saldo akhir", "running balance", "saldo berjalan"],
 }
 
 
@@ -30,6 +104,164 @@ class Suggestion:
     target_field: str | None  # None = no confident match for this source column
     confidence: float  # 0..1
     transform: dict | None = None  # suggested declarative transform (see transformer.py)
+
+
+_NUMBER_TYPES = {"number", "currency"}
+_DATE_TYPES = {"date"}
+_THRESHOLD = 0.75
+_DATE_FORMATS = [
+    "%Y-%m-%d",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d %H:%M:%S",
+    "%d/%m/%Y",
+    "%d-%m-%Y",
+    "%d.%m.%Y",
+    "%d/%m/%y",
+    "%d-%m-%y",
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%Y/%m/%d",
+    "%d %b %Y",
+    "%d %B %Y",
+    "%d-%b-%Y",
+    "%m/%d/%Y",  # last: ambiguous with %d/%m/%Y, ID locale preferred
+]
+_DEBIT_WORDS = {"D", "DB", "DR", "DEBIT", "DEBET", "KELUAR"}
+_CREDIT_WORDS = {"K", "KR", "C", "CR", "CREDIT", "KREDIT", "MASUK"}
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+
+
+def _score(header: str, field: dict, extra: list[str]) -> float:
+    """Confidence 0..1 that `header` is `field`. Exact label (case-insens.) = 1.0."""
+    label = field.get("label") or ""
+    if label and header.strip().lower() == label.strip().lower():
+        return 1.0
+    h = _norm(header)
+    if not h:
+        return 0.0
+    label_norm = _norm(label)
+    if label_norm and h == label_norm:
+        return 0.97
+    cands = [c for c in (label_norm, _norm(field["key"]), *(_norm(s) for s in extra)) if c]
+    if h in cands:
+        return 0.95
+    best = 0.0
+    for c in cands:
+        if len(c) <= 3 or len(h) <= 3:
+            continue  # short tokens (no, dr, cr) only count as exact matches
+        s = max(
+            fuzz.ratio(h, c),
+            fuzz.token_sort_ratio(h, c),
+            # header with extra words ("Keterangan Transaksi"); not for a header that is
+            # merely a fragment of a longer alias ("Debit" vs "debit/credit")
+            0.85 * fuzz.token_set_ratio(h, c) if len(h) >= len(c) else 0.0,
+        )
+        best = max(best, s / 100)
+    return round(min(best, 0.9), 2) if best >= _THRESHOLD else 0.0
+
+
+def _values(sample_rows: list[dict], header: str) -> list[str]:
+    out = []
+    for row in sample_rows:
+        v = row.get(header)
+        if v is not None and str(v).strip():
+            out.append(str(v).strip())
+    return out
+
+
+def _infer_number_format(values: list[str]) -> tuple[str, str]:
+    """Return (decimal, thousands); ID locale when undecidable."""
+    id_votes = en_votes = 0
+    for raw in values:
+        s = re.sub(r"^(rp\.?|idr)\s*", "", raw.strip(), flags=re.IGNORECASE)
+        s = s.strip("()+- ")
+        if not s or not re.fullmatch(r"[\d.,]+", s):
+            continue
+        dot, comma = s.rfind("."), s.rfind(",")
+        if dot >= 0 and comma >= 0:
+            if comma > dot:
+                id_votes += 1
+            else:
+                en_votes += 1
+        elif comma >= 0:
+            if s.count(",") > 1:
+                en_votes += 1
+            elif len(s) - comma - 1 != 3:
+                id_votes += 1
+        elif dot >= 0:
+            if s.count(".") > 1:
+                id_votes += 1
+            elif len(s) - dot - 1 != 3:
+                en_votes += 1
+    return (".", ",") if en_votes > id_votes else (",", ".")
+
+
+def _infer_date_format(values: list[str]) -> str:
+    if not values:
+        return "%Y-%m-%d"
+    best, best_n = "%Y-%m-%d", 0
+    for fmt in _DATE_FORMATS:
+        n = 0
+        for v in values:
+            try:
+                datetime.strptime(v, fmt)
+                n += 1
+            except ValueError:
+                pass
+        if n == len(values):
+            return fmt
+        if n > best_n:
+            best, best_n = fmt, n
+    return best
+
+
+def _direction_values(field: dict) -> tuple[str, str] | None:
+    allowed = (field.get("rules") or {}).get("in")
+    if not allowed or len(allowed) < 2:
+        return None
+    allowed = [str(a) for a in allowed]
+    debit = next((a for a in allowed if a.upper().startswith("D")), None)
+    credit = next((a for a in allowed if a.upper().startswith(("K", "C"))), None)
+    if debit is None or credit is None:
+        return allowed[0], allowed[1]
+    return debit, credit
+
+
+def _infer_transform(field: dict, values: list[str]) -> dict:
+    dtype = field.get("data_type")
+    if dtype in _NUMBER_TYPES:
+        decimal, thousands = _infer_number_format(values)
+        return {"kind": "number", "decimal": decimal, "thousands": thousands}
+    if dtype in _DATE_TYPES:
+        return {"kind": "date", "format": _infer_date_format(values)}
+    dv = _direction_values(field)
+    if dv and values:
+        allowed = set((field.get("rules") or {}).get("in") or [])
+        if all(v in allowed for v in values):
+            return {"kind": "rename"}
+        mapping: dict[str, str] = {}
+        for v in dict.fromkeys(values):
+            if v in allowed:
+                mapping[v] = v
+            elif v.upper() in _DEBIT_WORDS:
+                mapping[v] = dv[0]
+            elif v.upper() in _CREDIT_WORDS:
+                mapping[v] = dv[1]
+        if mapping:
+            return {"kind": "map", "values": mapping}
+    return {"kind": "rename"}
+
+
+def _find_debit_credit(headers: list[str]) -> tuple[str, str] | None:
+    def find(words: list[str]) -> str | None:
+        wanted = {_norm(w) for w in words}
+        return next((h for h in headers if _norm(h) in wanted), None)
+
+    debit, credit = find(SYNONYMS["debit"]), find(SYNONYMS["credit"])
+    return (debit, credit) if debit and credit else None
 
 
 def suggest(headers: list[str], sample_rows: list[dict], fields: list[dict]) -> list[Suggestion]:
@@ -46,5 +278,64 @@ def suggest(headers: list[str], sample_rows: list[dict], fields: list[dict]) -> 
          (e.g. {"kind":"number","decimal":",","thousands":"."}, {"kind":"date","format":...}).
       3. at most one suggestion per target_field; unmatched source columns get target None.
     Output is advisory; the client confirms before any transform. Deterministic.
+
+    Derived case: when the template has `amount` + `direction` fields and the file has
+    separate Debit and Kredit/Credit columns, those two columns get target None and two
+    derived suggestions (source_column None) are appended after the per-column ones.
     """
-    raise NotImplementedError("mapping suggestion — see docs/MAPPING.md")
+    by_key = {f["key"]: f for f in fields}
+    dc = _find_debit_credit(headers) if "amount" in by_key and "direction" in by_key else None
+    dc_headers = set(dc) if dc else set()
+    taken_fields = {"amount", "direction"} if dc else set()
+
+    pairs = []
+    for hi, h in enumerate(headers):
+        if h in dc_headers:
+            continue
+        for fi, f in enumerate(fields):
+            if f["key"] in taken_fields:
+                continue
+            s = _score(h, f, SYNONYMS.get(f["key"], []))
+            if s > 0:
+                pairs.append((-s, hi, fi))
+    pairs.sort()
+    chosen: dict[int, tuple[int, float]] = {}  # header idx -> (field idx, score)
+    used_fields: set[int] = set()
+    for neg, hi, fi in pairs:
+        if hi in chosen or fi in used_fields:
+            continue
+        chosen[hi] = (fi, -neg)
+        used_fields.add(fi)
+
+    result: list[Suggestion] = []
+    for hi, h in enumerate(headers):
+        if hi not in chosen:
+            result.append(Suggestion(h, None, 0.0))
+            continue
+        fi, score = chosen[hi]
+        field = fields[fi]
+        transform = _infer_transform(field, _values(sample_rows, h))
+        result.append(Suggestion(h, field["key"], score, transform))
+
+    if dc:
+        debit, credit = dc
+        decimal, thousands = _infer_number_format(
+            _values(sample_rows, debit) + _values(sample_rows, credit)
+        )
+        base = {"debit": debit, "credit": credit, "decimal": decimal, "thousands": thousands}
+        dv = _direction_values(by_key["direction"]) or ("D", "K")
+        result.append(Suggestion(None, "amount", 0.9, {"kind": "debit_credit_amount", **base}))
+        result.append(
+            Suggestion(
+                None,
+                "direction",
+                0.9,
+                {
+                    "kind": "debit_credit_direction",
+                    **base,
+                    "debit_value": dv[0],
+                    "credit_value": dv[1],
+                },
+            )
+        )
+    return result
