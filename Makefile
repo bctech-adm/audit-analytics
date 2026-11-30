@@ -2,7 +2,7 @@
 # Mixed monorepo: Python apps (engine/api/worker) via uv, web via npm.
 # A target that doesn't apply must print n/a and exit 0.
 
-.PHONY: setup dev lint test build up down logs
+.PHONY: setup dev lint test build up down logs smoke
 COMPOSE ?= docker compose
 PY_APPS := apps/engine apps/api apps/worker
 
@@ -33,3 +33,8 @@ down:
 
 logs:
 	$(COMPOSE) logs -f --tail=100
+
+smoke:   ## E2E: start stack, run scripts/smoke.py, show persisted findings + audit_log
+	$(COMPOSE) up -d --build --wait
+	uv run --no-project --python 3.12 scripts/smoke.py
+	$(COMPOSE) exec -T db sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c "SELECT test_code, severity, count(*) FROM audit_findings GROUP BY 1,2 ORDER BY 1,2" -c "SELECT action, count(*) FROM audit_log GROUP BY 1 ORDER BY 1"'

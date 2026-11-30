@@ -1,0 +1,163 @@
+"""End-to-end smoke test against a running stack (see `make smoke`). Stdlib only.
+
+define template -> generate Excel -> upload sample bank statement -> mapping
+(suggested, then confirmed) -> validation -> ingest (+hash) -> audit run
+(duplicates, benford, gaps) -> findings stored + audit_log filled.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+import zipfile
+from pathlib import Path
+
+API = os.environ.get("SMOKE_API_URL", f"http://127.0.0.1:{os.environ.get('API_HOST_PORT', '8000')}")
+KEY = os.environ.get("SEED_API_KEY", "dev-api-key")
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = ROOT / "scripts" / "fixtures" / "mutasi_rekening.csv"
+SEED = ROOT / "db" / "seed" / "templates" / "bank-statement.v1.json"
+TESTS = ["duplicates", "benford", "gaps"]
+
+
+def call(method: str, path: str, body=None, headers=None, raw=False):
+    data = None
+    hdrs = {"X-API-Key": KEY, **(headers or {})}
+    if isinstance(body, (dict, list)):
+        data = json.dumps(body).encode()
+        hdrs["Content-Type"] = "application/json"
+    elif isinstance(body, bytes):
+        data = body
+    req = urllib.request.Request(API + path, data=data, method=method, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            payload = r.read()
+            return r.status, (payload if raw else json.loads(payload or b"null"))
+    except urllib.error.HTTPError as e:
+        sys.exit(f"FAIL {method} {path} -> {e.code}: {e.read().decode(errors='replace')}")
+
+
+def multipart(fields: dict[str, str], file_field: str, filename: str, content: bytes):
+    boundary = uuid.uuid4().hex
+    buf = io.BytesIO()
+    for k, v in fields.items():
+        buf.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+    buf.write(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
+        f'filename="{filename}"\r\nContent-Type: text/csv\r\n\r\n'.encode()
+    )
+    buf.write(content + f"\r\n--{boundary}--\r\n".encode())
+    return buf.getvalue(), {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+
+
+def check(cond: bool, msg: str) -> None:
+    print(("  ok   " if cond else "  FAIL ") + msg)
+    if not cond:
+        sys.exit(1)
+
+
+def main() -> None:
+    print(f"smoke against {API}")
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen(API + "/health", timeout=3) as r:
+                if r.status == 200:
+                    break
+        except OSError:
+            pass
+        time.sleep(2)
+    else:
+        sys.exit("FAIL api never became healthy")
+    check(True, "GET /health -> 200")
+
+    # 1. define template (new version of the bank-statement definition)
+    tpl = json.loads(SEED.read_text(encoding="utf-8"))
+    tpl["code"] = "bank-statement-smoke"
+    tpl["version"] = int(time.time())
+    status, t = call("POST", "/templates", tpl)
+    check(status == 201 and len(t["fields"]) == len(tpl["fields"]), f"template defined id={t['id']}")
+
+    # 2. generate Excel
+    status, xlsx = call("GET", f"/templates/{t['id']}/excel", raw=True)
+    with zipfile.ZipFile(io.BytesIO(xlsx)) as z:
+        wb = z.read("xl/workbook.xml").decode()
+    check(
+        status == 200 and 'name="Data"' in wb and 'name="Petunjuk"' in wb,
+        f"Excel generated ({len(xlsx)} bytes, sheets Data+Petunjuk)",
+    )
+
+    # 3. upload sample bank statement (raw format, ID locale)
+    content = SAMPLE.read_bytes()
+    body, hdrs = multipart({"template_id": t["id"]}, "file", SAMPLE.name, content)
+    status, up = call("POST", "/uploads", body, hdrs)
+    check(status == 201 and up["status"] == "uploaded", f"uploaded id={up['id']}")
+    check(len(up["file_sha256"]) == 64, f"file_sha256={up['file_sha256']}")
+
+    # 4. mapping: take the suggestions, confirm them (human step simulated)
+    _, detail = call("GET", f"/uploads/{up['id']}")
+    rules = [
+        {"source_column": s["source_column"], "target_field": s["target_field"],
+         "transform": s["transform"] or {"kind": "rename"}}
+        for s in detail["suggestions"]
+        if s["target_field"]
+    ]
+    for r in rules:
+        print(f"         {r['source_column']!s:>10} -> {r['target_field']:<16} {r['transform']}")
+    required = {f["key"] for f in tpl["fields"] if f["required"]}
+    check(required <= {r["target_field"] for r in rules}, "suggestions cover all required fields")
+
+    # 5+6. confirm -> validate -> ingest
+    status, res = call("POST", f"/uploads/{up['id']}/mapping", {"rules": rules, "confirmed_by": "smoke"})
+    v = res["validation"]
+    print(f"         validation: errors={v['errors']} warnings={v['warnings']}")
+    check(res["status"] == "ingested", "validated + ingested")
+    expected_rows = len(content.decode().strip().splitlines()) - 1
+    check(res["row_count"] == expected_rows, f"row_count={res['row_count']}")
+    check(len(res["dataset_sha256"] or "") == 64, f"dataset_sha256={res['dataset_sha256']}")
+
+    # 7. audit run
+    status, run = call("POST", f"/uploads/{up['id']}/audit", {"test_codes": TESTS})
+    check(status == 202, f"audit enqueued run_id={run['run_id']}")
+    for _ in range(90):
+        _, r = call("GET", f"/runs/{run['run_id']}")
+        if r["status"] in ("done", "failed"):
+            break
+        time.sleep(1)
+    check(r["status"] == "done", f"run finished status={r['status']} error={r.get('error')}")
+    check(r["dataset_sha256"] == res["dataset_sha256"], "run verified dataset hash")
+
+    # 8. findings stored
+    _, findings = call("GET", f"/runs/{run['run_id']}/findings")
+    by_test: dict[str, list] = {}
+    for f in findings:
+        by_test.setdefault(f["test_code"], []).append(f)
+    for code in TESTS:
+        for f in by_test.get(code, []):
+            print(f"         [{code}] {f['severity']}: {f['summary']}")
+    check(all(by_test.get(c) for c in TESTS), "findings stored for duplicates, benford, gaps")
+    check(
+        any(125 in f["data"].get("missing", []) for f in by_test["gaps"]),
+        "gaps found missing TRX-000125",
+    )
+    check(any(len(f["row_refs"]) == 2 for f in by_test["duplicates"]), "duplicate TRX-000112 found")
+
+    # 9. audit trail
+    _, log = call("GET", f"/audit-log?upload_id={up['id']}&limit=500")
+    actions = [e["action"] for e in log]
+    for a in ("upload.create", "mapping.confirm", "validation.run", "ingest", "audit.enqueue"):
+        check(a in actions, f"audit_log has {a}")
+    _, runlog = call("GET", f"/audit-log?run_id={run['run_id']}&limit=500")
+    run_actions = [e["action"] for e in runlog]
+    check(run_actions.count("audit.test") == len(TESTS), "audit_log has audit.test x3")
+    check("audit.run" in run_actions, "audit_log has audit.run")
+    print(f"SMOKE OK: {len(findings)} findings, {len(set(actions) | set(run_actions))} action types")
+
+
+if __name__ == "__main__":
+    main()
