@@ -1,0 +1,94 @@
+import type { MappingRule, TemplateField, Upload } from "./types";
+
+/** One editable row of the mapping-confirm table. */
+export interface MappingRow {
+  target_field: string;
+  /** Selected source column; null = not mapped (direct rows) / always null for derived rows. */
+  source_column: string | null;
+  /** Transform as JSON text, edited by the user. */
+  transformText: string;
+  confidence: number | null;
+  /** Derived rule: built from several columns (source_column null in the contract). */
+  derived: boolean;
+}
+
+function toText(t: unknown): string {
+  return t && typeof t === "object" && Object.keys(t).length ? JSON.stringify(t) : "";
+}
+
+/**
+ * Initial mapping rows. Source priority: confirmed mapping > saved profile > detector suggestions.
+ * Every template field gets one direct row (unmapped if nothing matches), in template order;
+ * rules with source_column null are added as derived rows right after their field.
+ */
+export function initialRows(fields: TemplateField[], upload: Upload): MappingRow[] {
+  const rules: (MappingRule & { confidence?: number })[] =
+    upload.mapping?.rules ?? upload.profile?.rules ?? upload.suggestions;
+
+  const rows: MappingRow[] = [];
+  const known = new Set(fields.map((f) => f.key));
+  const pushDerived = (target: string) => {
+    for (const r of rules) {
+      if (r.target_field === target && r.source_column === null) {
+        rows.push({
+          target_field: target,
+          source_column: null,
+          transformText: toText(r.transform),
+          confidence: r.confidence ?? null,
+          derived: true,
+        });
+      }
+    }
+  };
+
+  for (const f of fields) {
+    const direct = rules.find((r) => r.target_field === f.key && r.source_column !== null);
+    rows.push({
+      target_field: f.key,
+      source_column: direct?.source_column ?? null,
+      transformText: direct ? toText(direct.transform) : "",
+      confidence: direct?.confidence ?? null,
+      derived: false,
+    });
+    pushDerived(f.key);
+  }
+  // Derived rules targeting something outside the template (kept visible so the user sees them).
+  for (const target of new Set(rules.map((r) => r.target_field))) {
+    if (!known.has(target)) pushDerived(target);
+  }
+  return rows;
+}
+
+/**
+ * Assemble the POST /uploads/{id}/mapping rules from the table rows.
+ * - direct rows without a source column are skipped (field not mapped);
+ * - derived rows with an empty transform are skipped (user removed them);
+ * - a direct row with an empty transform defaults to `{"kind": "rename"}`.
+ * Throws `"<field>: ..."` if a transform is not a JSON object.
+ */
+export function buildRules(rows: MappingRow[]): MappingRule[] {
+  const out: MappingRule[] = [];
+  for (const row of rows) {
+    const text = row.transformText.trim();
+    if (row.derived ? !text : row.source_column === null) continue;
+    let transform: Record<string, unknown> = { kind: "rename" };
+    if (text) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error(`${row.target_field}: transform is not valid JSON`);
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error(`${row.target_field}: transform must be a JSON object`);
+      }
+      transform = parsed as Record<string, unknown>;
+    }
+    out.push({
+      source_column: row.derived ? null : row.source_column,
+      target_field: row.target_field,
+      transform,
+    });
+  }
+  return out;
+}
