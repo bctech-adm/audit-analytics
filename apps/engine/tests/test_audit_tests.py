@@ -26,3 +26,13 @@ def test_run_audit_orchestrates_registered_tests():
     result = run_audit(df, roles={"id": "doc"}, test_codes=["duplicates"])
     assert len(result.results) == 1
     assert result.results[0].test_code == "duplicates"
+
+
+def test_benford_counts_first_digits_exactly():
+    from audit_engine.tests.benford import _first_digit_counts, benford
+
+    s = pl.Series([1000.0, 1.0, 999.99, 20.5, -3000.0, 0.5, None])
+    counts = _first_digit_counts(s)
+    assert counts[1] == 2 and counts[9] == 1 and counts[2] == 1 and counts[3] == 1
+    out = benford(pl.DataFrame({"amt": s}), roles={"amount": "amt"}, params={})
+    assert len(out) == 1 and "over 5 values" in out[0].summary

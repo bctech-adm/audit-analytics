@@ -20,15 +20,10 @@ def _first_digit_counts(values: pl.Series) -> dict[int, int]:
     v = v.filter(v >= 1).cast(pl.Float64)
     if v.len() == 0:
         return {d: 0 for d in range(1, 10)}
-    exp = v.log10().floor()
-    first = (v / (pl.lit(10.0) ** exp)).floor().cast(pl.Int8)
     counts = {d: 0 for d in range(1, 10)}
-    vc = first.value_counts()  # columns: [<value>, "count"]
-    digits = vc.to_series(0).to_list()
-    freqs = vc.to_series(1).to_list()
-    for d, c in zip(digits, freqs):
-        if d is not None and 1 <= int(d) <= 9:
-            counts[int(d)] = int(c)
+    # Leading digit from scientific notation: exact, unlike log10 (log10(1000) may be 2.999…).
+    for x in v.to_list():
+        counts[int(f"{x:e}"[0])] += 1
     return counts
 
 

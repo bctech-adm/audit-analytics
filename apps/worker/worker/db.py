@@ -15,7 +15,8 @@ from psycopg.types.json import Jsonb
 
 
 def connect() -> psycopg.Connection:
-    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+    """Autocommit connection: every write goes through an explicit ``conn.transaction()``."""
+    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, autocommit=True)
 
 
 def log_action(
