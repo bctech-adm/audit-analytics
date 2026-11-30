@@ -89,6 +89,7 @@ def build_kkp_je(
     findings: dict[str, list[dict]],
     screening_params: dict,
     provenance: dict,
+    workpaper: dict[str, list[dict]] | None = None,
 ) -> bytes:
     """Build the KKP workbook.
 
@@ -98,19 +99,28 @@ def build_kkp_je(
     findings: persisted findings of the run by test_code, each ``{severity, summary, data}``.
     screening_params: the je_risk_screening params recorded on the run.
     provenance: run_id, filename, file_sha256, dataset_sha256, tb_dataset_sha256, generated_at.
+    workpaper: current auditor entries by kind (memo, je_test, topside, finding, signoff), each
+        ``{ref, data}``; filled into JE-0/4/5/6 instead of leaving the yellow cells empty.
     """
     wb = Workbook()
     bal = _summary(findings.get("je_balance", []))
     rf_sum = _summary(findings.get("tb_rollforward", []))
     scr = _summary(findings.get("je_risk_screening", []))
     journals = _of_kind(findings.get("je_risk_screening", []), "journal")
+    wp = workpaper or {}
+    memo = (wp.get("memo") or [{"data": {}}])[0]["data"]
 
-    _je0(wb.active, engagement, bal, rf_sum, scr, provenance)
+    _je0(wb.active, engagement, bal, rf_sum, scr, provenance, memo, wp.get("signoff", []))
     _je2(wb.create_sheet("JE-2"), bal, findings)
     _je3(wb.create_sheet("JE-3"), scr, screening_params)
-    _je4(wb.create_sheet("JE-4"), journals, scr.get("priority_min_criteria", 2))
-    _je5(wb.create_sheet("JE-5"))
-    _je6(wb.create_sheet("JE-6"))
+    _je4(
+        wb.create_sheet("JE-4"),
+        journals,
+        scr.get("priority_min_criteria", 2),
+        wp.get("je_test", []),
+    )
+    _je5(wb.create_sheet("JE-5"), memo, wp.get("topside", []))
+    _je6(wb.create_sheet("JE-6"), wp.get("finding", []))
     _data_gl(wb.create_sheet("Data_GL"), gl, gl_roles, screening_params)
     _legend(wb.create_sheet("Legenda"))
 
@@ -125,7 +135,7 @@ def _fmt_date(d) -> str:
     return str(d or "")
 
 
-def _je0(ws, eng, bal, rf, scr, prov) -> None:
+def _je0(ws, eng, bal, rf, scr, prov, memo, signoffs) -> None:
     ws.title = "JE-0"
     _title(ws, "KERTAS KERJA UJI JURNAL", "JE-0 — Memo Ringkasan")
     _kv(ws, 4, "Nama Klien", eng["client_name"])
@@ -135,14 +145,14 @@ def _je0(ws, eng, bal, rf, scr, prov) -> None:
     _kv(ws, 6, "Tanggal Neraca", _fmt_date(eng["balance_date"]))
     _kv(ws, 7, "Materialitas Keseluruhan (Rp)", eng.get("overall_materiality"), money=True)
     _kv(ws, 8, "Materialitas Pelaksanaan (Rp)", eng.get("performance_materiality"), money=True)
-    _kv(ws, 9, "Indeks KK Penilaian Risiko Terkait", None, inp=True)
+    _kv(ws, 9, "Indeks KK Penilaian Risiko Terkait", memo.get("risk_ref") or None, inp=True)
 
     ws["A11"] = "TUJUAN & CAKUPAN"
     ws["A11"].font = BOLD
     _kv(ws, 12, "Tujuan prosedur", "Merespons risiko pengabaian pengendalian oleh manajemen "
         "(management override) sesuai SA 240, dengan menguji ketepatan jurnal yang dicatat di "
         "buku besar dan penyesuaian lain dalam penyusunan laporan keuangan.")  # fmt: skip
-    _kv(ws, 13, "Cakupan", None, inp=True)
+    _kv(ws, 13, "Cakupan", memo.get("scope") or None, inp=True)
 
     ws["A15"] = "SUMBER DATA & INTEGRITAS (otomatis)"
     ws["A15"].font = BOLD
@@ -168,7 +178,7 @@ def _je0(ws, eng, bal, rf, scr, prov) -> None:
 
     ws["A34"] = "KESIMPULAN"
     ws["A34"].font = BOLD
-    _kv(ws, 35, "Kesimpulan auditor", None, inp=True)
+    _kv(ws, 35, "Kesimpulan auditor", memo.get("conclusion") or None, inp=True)
     ws.row_dimensions[35].height = 60
 
     _header(ws, 37, ["PENYUSUNAN & REVIEW", "Nama / Paraf", "Tanggal"])
@@ -177,6 +187,12 @@ def _je0(ws, eng, bal, rf, scr, prov) -> None:
         ws.cell(38 + i, 1, who)
         ws.cell(38 + i, 2).fill = INPUT_FILL
         ws.cell(38 + i, 3).fill = INPUT_FILL
+    roles = ["prepared", "senior", "manager", "partner", "eqr"]
+    for so in signoffs:
+        if so["ref"] in roles:
+            r = 38 + roles.index(so["ref"])
+            ws.cell(r, 2, so["data"]["name"])
+            ws.cell(r, 3, so["data"]["date"])
     _widths(ws, [44, 80, 14])
 
 
@@ -275,12 +291,19 @@ def _je3(ws, scr, p) -> None:
     _widths(ws, [44, 60, 10, 14, 24, 50])
 
 
-def _je4(ws, journals: list[dict], prio: int) -> None:
+def _je4(ws, journals: list[dict], prio: int, tests: list[dict]) -> None:
     _title(ws, "JE-4 — Pengujian Jurnal Terpilih",
            f"Pemilihan berbasis risiko (targeted selection). Jurnal yang terkena ≥{prio} kriteria "
            "diprioritaskan untuk diuji 100% (sudah terisi otomatis, urut jumlah kriteria). "
            "Isi atribut A–E dengan ✓ / ✗ / N/A.")  # fmt: skip
-    end = 9 + max(TABLE_ROWS, len(journals))
+    by_no = {t["ref"]: t["data"] for t in tests}
+    rows = [j for j in journals if j["criteria_count"] >= prio]
+    listed = {j["journal_no"] for j in rows}
+    for ref, d in by_no.items():  # tested journals below the priority threshold
+        if ref not in listed:
+            snap = d.get("snapshot", {})
+            rows.append({**snap, "journal_no": ref, "debit_total": snap.get("value")})
+    end = 9 + max(TABLE_ROWS, len(rows))
     _kv(ws, 4, "Jumlah jurnal diuji", f"=COUNTA(B10:B{end})")
     _kv(ws, 5, "Total nilai diuji (Rp)", f"=SUM(F10:F{end})", money=True)
     _kv(
@@ -292,13 +315,20 @@ def _je4(ws, journals: list[dict], prio: int) -> None:
             "Reversal Awal Periode Berikut?", "Dokumen Diperiksa / Keterangan", "Ref. KK Akun",
             "Hasil (auto)", "Ref. Temuan (JE-6)"]  # fmt: skip
     _header(ws, 9, cols)
-    for i, j in enumerate([j for j in journals if j["criteria_count"] >= prio]):
+    for i, j in enumerate(rows):
         r = 10 + i
-        vals = [i + 1, j["journal_no"], j["posting_date"], ", ".join(j["debit_accounts"]),
-                ", ".join(j["credit_accounts"]), j["debit_total"], ", ".join(j["criteria"]),
+        vals = [i + 1, j["journal_no"], j.get("posting_date"),
+                ", ".join(j.get("debit_accounts") or []), ", ".join(j.get("credit_accounts") or []),
+                j.get("debit_total"), ", ".join(j.get("criteria") or []),
                 j.get("created_by"), j.get("approved_by")]  # fmt: skip
+        t = by_no.get(j["journal_no"])
+        if t:
+            a = t.get("attributes", {})
+            vals += [*(a.get(k) for k in "ABCDE"), t.get("reversal"), t.get("documents"),
+                     t.get("wp_ref"), None, t.get("finding_ref")]  # fmt: skip
         for k, v in enumerate(vals, 1):
-            ws.cell(r, k, v)
+            if k != 18 and v not in (None, ""):
+                ws.cell(r, k, v)
         ws.cell(r, 6).number_format = MONEY
     for r in range(10, end + 1):
         for k in range(10, 18):  # J..Q auditor input; R = formula
@@ -311,13 +341,22 @@ def _je4(ws, journals: list[dict], prio: int) -> None:
     _widths(ws, [5, 12, 12, 24, 24, 16, 22, 12, 12, 10, 10, 10, 10, 10, 12, 50, 14, 14, 12])
 
 
-def _je5(ws) -> None:
+def _je5(ws, memo: dict, topside: list[dict]) -> None:
     _title(ws, "JE-5 — Jurnal Penyesuaian Akhir Periode, Top-side & Konsolidasi",
            "Jurnal di luar GL sistem tidak tertangkap di Data_GL. Minta daftar lengkapnya dari "
            "klien dan uji dengan atribut yang sama seperti JE-4.")  # fmt: skip
-    _kv(ws, 4, "Laba sebelum pajak per TB sistem (Rp)", None, money=True, inp=True)
-    _kv(ws, 5, "Penyesuaian top-side / konsolidasi – net ke laba (Rp)", None, money=True, inp=True)
-    _kv(ws, 6, "Laba sebelum pajak per laporan keuangan (Rp)", None, money=True, inp=True)
+    _kv(
+        ws,
+        4,
+        "Laba sebelum pajak per TB sistem (Rp)",
+        memo.get("profit_per_tb"),
+        money=True,
+        inp=True,
+    )
+    _kv(ws, 5, "Penyesuaian top-side / konsolidasi – net ke laba (Rp)", memo.get("topside_net"),
+        money=True, inp=True)  # fmt: skip
+    _kv(ws, 6, "Laba sebelum pajak per laporan keuangan (Rp)", memo.get("profit_per_fs"), money=True,
+        inp=True)  # fmt: skip
     _kv(ws, 7, "Selisih (harus nol)", "=B4+B5-B6", money=True)
     end = 11 + TABLE_ROWS
     _kv(ws, 8, "Jumlah jurnal diuji", f"=COUNTA(B12:B{end})")
@@ -331,13 +370,21 @@ def _je5(ws) -> None:
         ws.cell(r, 7).number_format = MONEY
         ws.cell(r, 16, f'=IF(B{r}="","",IF(COUNTIF(J{r}:N{r},"✗")>0,"Pengecualian",'
                 f'IF(COUNTA(J{r}:N{r})=5,"Memuaskan","Belum selesai")))')  # fmt: skip
+    for i, t in enumerate(topside):
+        d, a = t["data"], t["data"].get("attributes", {})
+        vals = [i + 1, t["ref"], d.get("type"), d.get("description"), d.get("debit_account"),
+                d.get("credit_account"), d.get("amount"), d.get("made_by"), d.get("approved_by"),
+                *(a.get(k) for k in "ABCDE"), d.get("notes"), None, d.get("finding_ref")]  # fmt: skip
+        for k, v in enumerate(vals, 1):
+            if k != 16 and v not in (None, ""):
+                ws.cell(12 + i, k, v)
     _dropdown(ws, '"Penyesuaian akhir periode,Top-side,Reklasifikasi,Eliminasi konsolidasi"',
               f"C12:C{end}")  # fmt: skip
     _dropdown(ws, TICKS, f"J12:N{end}")
     _widths(ws, [5, 14, 20, 40, 22, 22, 16, 14, 14, 10, 10, 10, 10, 10, 40, 14, 12])
 
 
-def _je6(ws) -> None:
+def _je6(ws, findings: list[dict]) -> None:
     _title(ws, "JE-6 — Ringkasan Temuan & Tindak Lanjut",
            "Indikasi kecurangan: evaluasi dampaknya terhadap penilaian risiko dan keandalan "
            "representasi manajemen; komunikasikan ke TCWG (SA 240/260).")  # fmt: skip
@@ -352,6 +399,14 @@ def _je6(ws) -> None:
         for k in range(1, 12):
             ws.cell(r, k).fill = INPUT_FILL
         ws.cell(r, 6).number_format = MONEY
+    for i, f in enumerate(findings):
+        d = f["data"]
+        vals = [f["ref"], d.get("journal_ref"), d.get("source"), d.get("description"),
+                d.get("category"), d.get("misstatement"), d.get("assertions"), d.get("follow_up"),
+                d.get("communicated_via"), d.get("management_response"), d.get("status")]  # fmt: skip
+        for k, v in enumerate(vals, 1):
+            if v not in (None, ""):
+                ws.cell(9 + i, k, v)
     _dropdown(ws, '"JE-4,JE-5,Lainnya"', f"C9:C{end}")
     _dropdown(ws, '"Salah saji,Defisiensi pengendalian,Indikasi kecurangan,Lainnya"', f"E9:E{end}")
     _dropdown(ws, '"SAD – usulan koreksi (SA 450),Management letter (SA 265),'

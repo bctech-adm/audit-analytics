@@ -200,3 +200,67 @@ def test_kkp_workbook_matches_sample_layout():
     assert (
         data_gl.max_row == 27 and data_gl["W19"].value == 5
     )  # SJ-0988 revenue line: K1,K2,K3,K8,K9
+
+
+def test_kkp_workbook_fills_workpaper_entries():
+    import io
+    from dataclasses import asdict
+
+    from openpyxl import load_workbook
+
+    from audit_engine.reports.kkp_je import build_kkp_je
+
+    res = run_audit(
+        gl(), GL_ROLES, ["je_balance", "je_risk_screening"], {"je_risk_screening": KKP_PARAMS}
+    )
+    findings = {
+        tr.test_code: [{**asdict(f), "severity": f.severity.value} for f in tr.findings]
+        for tr in res.results
+    }
+    ticks = {"A": "✓", "B": "✗", "C": "✗", "D": "✓", "E": "✓"}
+    wp = {
+        "memo": [
+            {"ref": "je0", "data": {"scope": "Seluruh jurnal FY2026", "profit_per_tb": 4.85e9}}
+        ],
+        "je_test": [
+            {
+                "ref": "SJ-0988",
+                "data": {"attributes": ticks, "reversal": "Tidak", "finding_ref": "1"},
+            },
+            {
+                "ref": "GJ-0991",
+                "data": {"attributes": {}, "snapshot": {"value": 95_600_000, "criteria": ["K2"]}},
+            },
+        ],
+        "topside": [{"ref": "TS-01", "data": {"type": "Top-side", "amount": 210_000_000}}],
+        "finding": [
+            {
+                "ref": "1",
+                "data": {
+                    "description": "Pisah batas",
+                    "category": "Salah saji",
+                    "misstatement": 1.75e9,
+                    "status": "Selesai",
+                },
+            }
+        ],
+        "signoff": [{"ref": "manager", "data": {"name": "C. Hartono", "date": "2027-02-06"}}],
+    }
+    wb = load_workbook(io.BytesIO(build_kkp_je(
+        engagement={"client_name": "x", "period_start": None, "period_end": None,
+                    "balance_date": None},
+        gl=gl(), gl_roles=GL_ROLES, findings=findings, screening_params=KKP_PARAMS,
+        provenance={}, workpaper=wp,
+    )))  # fmt: skip
+    je4 = wb["JE-4"]
+    rows = {je4.cell(r, 2).value: r for r in range(10, 20) if je4.cell(r, 2).value}
+    r = rows["SJ-0988"]
+    assert [je4.cell(r, k).value for k in range(10, 16)] == ["✓", "✗", "✗", "✓", "✓", "Tidak"]
+    assert je4.cell(r, 19).value == "1" and je4.cell(r, 18).value.startswith("=IF(")
+    assert je4.cell(rows["GJ-0991"], 6).value == 95_600_000  # tested below priority -> appended
+    assert (
+        wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
+        and wb["JE-0"]["B40"].value == "C. Hartono"
+    )
+    assert wb["JE-5"]["B4"].value == 4.85e9 and wb["JE-5"]["B12"].value == "TS-01"
+    assert wb["JE-6"]["D9"].value == "Pisah batas" and wb["JE-6"]["F9"].value == 1.75e9

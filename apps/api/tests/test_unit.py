@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db, ingest, storage
+from app import workpaper as wp
 from app.auth import get_conn
 from app.main import app
 from app.routes.runs import findings_csv
@@ -210,3 +211,58 @@ def test_health_and_auth_401_without_db():
         assert r.status_code == 401
     finally:
         app.dependency_overrides.clear()
+
+
+# --- working paper (pure) ---
+
+
+def test_workpaper_validation_and_result():
+    d = wp.validate_data("je_test", "SJ-0988", {"attributes": {"A": "✓", "B": "✗"}})
+    assert d["attributes"]["B"] == "✗" and d["deleted"] is False
+    assert wp.attribute_result(d["attributes"]) == "Pengecualian"
+    assert wp.attribute_result({k: "✓" for k in "ABCDE"}) == "Memuaskan"
+    assert wp.attribute_result({"A": "✓", "B": "N/A"}) == "Belum selesai"
+    with pytest.raises(ValueError):
+        wp.validate_data("je_test", "", {})
+    with pytest.raises(ValueError):
+        wp.validate_data("signoff", "boss", {"name": "x", "date": "2027-01-01"})
+    with pytest.raises(ValueError):  # unknown field rejected (extra=forbid)
+        wp.validate_data("finding", None, {"description": "x", "category": "Salah saji", "x": 1})
+    with pytest.raises(ValueError):
+        wp.validate_data("je_test", "J1", {"attributes": {"A": "yes"}})
+
+
+def _e(i, kind, ref, data):
+    return {"id": i, "kind": kind, "ref": ref, "data": data}
+
+
+def test_workpaper_current_summary_and_hash():
+    f = {
+        "description": "x",
+        "category": "Indikasi kecurangan",
+        "misstatement": 200.0,
+        "status": "Terbuka",
+    }
+    entries = [
+        _e(1, "je_test", "J1", {"attributes": {"A": "✓"}, "snapshot": {"value": 10}}),
+        _e(2, "je_test", "J1", {"attributes": {"A": "✗"}, "snapshot": {"value": 10}}),
+        _e(3, "je_test", "J2", {"attributes": {}, "deleted": True}),
+        _e(4, "finding", "2", f),
+        _e(5, "finding", "10", {**f, "category": "Salah saji", "status": "Selesai"}),
+    ]
+    cur = wp.current(entries)
+    assert [e["id"] for e in cur["je_test"]] == [2]  # latest version, deleted dropped
+    assert [e["ref"] for e in cur["finding"]] == ["2", "10"]  # numeric ref order
+    s = wp.summary(cur)
+    assert (s["je_tested"], s["je_exceptions"], s["findings_open"], s["fraud_indications"]) == (
+        1,
+        1,
+        1,
+        1,
+    )
+    assert s["misstatement_total"] == 400.0 and s["je_tested_value"] == 10
+    assert wp.next_finding_ref(entries) == "11"
+    h = wp.state_hash(cur, "run-1")
+    assert h == wp.state_hash(wp.current(entries + [_e(6, "signoff", "senior", {})]), "run-1")
+    assert h != wp.state_hash(wp.current(entries + [_e(7, "finding", "2", f)]), "run-1")
+    assert h != wp.state_hash(cur, "run-2")

@@ -217,6 +217,22 @@ def smoke_je() -> None:
         wb = z.read("xl/workbook.xml").decode()
     check(status == 200 and 'name="JE-4"' in wb and 'name="Data_GL"' in wb, f"KKP workbook exported ({len(xlsx)} bytes)")
 
+    # phase 2: working paper entries (insert-only versions) + sign-off
+    def wp(kind, ref, data):
+        st, e = call("POST", f"/engagements/{eng['id']}/workpaper",
+                     {"kind": kind, "ref": ref, "data": data, "author": "smoke"})  # fmt: skip
+        check(st == 201, f"workpaper {kind} {e['ref']} saved")
+        return e
+
+    wp("je_test", "GJ-1010", {"attributes": {"A": "✗", "B": "✗", "C": "✗", "D": "N/A", "E": "✗"}})
+    wp("finding", None, {"journal_ref": "GJ-1010", "description": "Jurnal tanpa dokumen oleh itadmin",
+                         "category": "Indikasi kecurangan", "misstatement": 200_000_000})  # fmt: skip
+    wp("signoff", "prepared", {"name": "Smoke", "date": "2027-02-02"})
+    _, w = call("GET", f"/engagements/{eng['id']}/workpaper")
+    check(w["summary"]["je_exceptions"] == 1 and w["summary"]["fraud_indications"] == 1,
+          "workpaper summary: 1 exception, 1 fraud indication")  # fmt: skip
+    check(w["entries"]["signoff"][0]["stale"] is False, "sign-off bound to current state hash")
+
 
 if __name__ == "__main__":
     main()

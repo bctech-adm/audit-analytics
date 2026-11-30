@@ -139,6 +139,12 @@ KKP Uji Jurnal workbook (JE-0, JE-2, JE-3, JE-4 prefilled with priority journals
 - `GET /engagements/{id}/overview` → 200 `{engagement, uploads[+template_code], runs, latest_run (latest done GL run), summaries: {test_code: summary finding}}` (dashboard).
 - `POST /uploads` accepts optional form field `engagement_id`; `GET /uploads?engagement_id=`.
 
+### Working paper (KKP JE-0/4/5/6 + sign-off)
+- `POST /engagements/{id}/workpaper` → 201 `{kind, ref, data, author}` with kind ∈ `memo` (ref `je0`), `je_test` (ref = journal no; must be a flagged journal of the latest done GL run — the server stores a `snapshot` copied from that run), `topside` (ref e.g. `TS-01`), `finding` (ref auto-numbered when omitted), `signoff` (ref ∈ prepared/senior/manager/partner/eqr; server stores `state_hash`). Unknown fields / bad tick values → 400. `data.deleted = true` retires an entry. Logged `workpaper.<kind>`.
+- `GET /engagements/{id}/workpaper` → 200 `{entries: {kind: [current versions]}, summary, state_hash, latest_run_id}`; je_test/topside carry `result` (Pengecualian / Memuaskan / Belum selesai), sign-offs carry `stale` (state changed after signing).
+- `GET /engagements/{id}/workpaper/history?kind=&ref=` → 200 all versions, newest first.
+- `GET /runs/{id}/kkp.xlsx` fills JE-0 memo + sign-offs, JE-4 attribute rows, JE-5 recon + rows, JE-6 from the current entries.
+
 ### `GET /audit-log?upload_id=<id>&run_id=<id>&limit=200` → 200 `[AuditLogEntry]`
 `{id, action, actor, upload_id, run_id, params, result, created_at}` ordered by id, tenant-scoped.
 

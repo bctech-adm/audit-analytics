@@ -73,6 +73,18 @@ def load_engagement(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
     return row
 
 
+def latest_gl_run_id(conn: psycopg.Connection, tenant_id, engagement_id):
+    """Id of the latest finished general-ledger run of the engagement (or None)."""
+    row = conn.execute(
+        "SELECT r.id FROM audit_runs r JOIN uploads u ON u.id = r.upload_id"
+        " JOIN templates t ON t.id = u.template_id"
+        " WHERE u.engagement_id = %s AND r.tenant_id = %s AND t.code = 'general-ledger'"
+        " AND r.status = 'done' ORDER BY r.created_at DESC, r.id LIMIT 1",
+        (engagement_id, tenant_id),
+    ).fetchone()
+    return row["id"] if row else None
+
+
 def _public(eng: dict) -> dict:
     return {**eng, "effective_screening_params": {**SCREENING_DEFAULTS, **screening_params(eng)}}
 
@@ -184,8 +196,8 @@ def engagement_overview(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTen
         " WHERE u.engagement_id = %s AND r.tenant_id = %s ORDER BY r.created_at DESC, r.id",
         (engagement_id, tenant.id),
     ).fetchall()
-    gl_ids = {u["id"] for u in uploads if u["template_code"] == "general-ledger"}
-    latest = next((r for r in runs if r["upload_id"] in gl_ids and r["status"] == "done"), None)
+    latest_id = latest_gl_run_id(conn, tenant.id, engagement_id)
+    latest = next((r for r in runs if r["id"] == latest_id), None)
     summaries: dict[str, dict] = {}
     if latest:
         for f in conn.execute(

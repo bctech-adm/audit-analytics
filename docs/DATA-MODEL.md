@@ -15,6 +15,7 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 | `audit_runs` | one audit run: `test_codes`, `params`, resolved `roles`, `status`, verified `dataset_sha256` | status updates only |
 | `audit_findings` | `test_code, severity, summary, row_refs, data` | insert-only |
 | `engagements` | client, `period_start/end`, `balance_date`, `overall_materiality`, `performance_materiality`, `screening_params` (je_risk_screening overrides) | editable, every change logged `engagement.update` with before/after; no delete |
+| `wp_entries` | working-paper entries `(engagement_id, kind, ref, data, author)`; latest per (engagement, kind, ref) is current | **insert-only (trigger)**, history = versions |
 | `audit_log` | every import/mapping/validation/ingest/test: `action, actor, params, result` | **append-only (trigger)** |
 
 ## Integrity
@@ -29,4 +30,4 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 See `API.md` → "Stored row format".
 
 ## Audit-log actions
-`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `report.export` (sha256 of the generated workbook).
+`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `report.export` (sha256 of the generated workbook), `workpaper.memo|je_test|topside|finding|signoff`.

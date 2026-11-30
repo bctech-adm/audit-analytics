@@ -455,3 +455,54 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert wb["JE-0"]["B18"].value == gl["dataset_sha256"]
     assert sql("SELECT count(*) AS n FROM audit_log WHERE run_id = %s AND action = 'report.export'",
                (run_id,))[0]["n"] == 1  # fmt: skip
+
+    # --- phase 2: working paper (JE-4/JE-6/sign-off), insert-only versions ---
+    def add(kind, data, ref=None, status=201):
+        r = client.post(
+            f"/engagements/{eid}/workpaper",
+            headers=H,
+            json={"kind": kind, "ref": ref, "data": data, "author": "A. Santoso"},
+        )
+        assert r.status_code == status, r.text
+        return r.json()
+
+    ticks = {"A": "✓", "B": "✗", "C": "✗", "D": "✓", "E": "✓"}
+    t = add("je_test", {"attributes": ticks, "reversal": "Tidak"}, "SJ-0988")
+    assert (
+        t["data"]["snapshot"]["value"] == 1_750_000_000
+        and t["data"]["snapshot"]["run_id"] == run_id
+    )
+    add("je_test", {"attributes": {}}, "XX-404", status=400)
+    add("je_test", {"attributes": {"A": "maybe"}}, "SJ-0988", status=400)
+    f1 = add(
+        "finding", {"description": "Pisah batas", "category": "Salah saji", "misstatement": 1.75e9}
+    )
+    f2 = add("finding", {"description": "Indikasi", "category": "Indikasi kecurangan"})
+    assert (f1["ref"], f2["ref"]) == ("1", "2")
+    add("memo", {"scope": "Seluruh jurnal FY2026", "conclusion": "Lihat JE-6"})
+    add("signoff", {"name": "C. Hartono", "date": "2027-02-06"}, "manager")
+    w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()
+    assert w["summary"]["je_exceptions"] == 1 and w["summary"]["fraud_indications"] == 1
+    assert w["entries"]["je_test"][0]["result"] == "Pengecualian"
+    assert w["entries"]["signoff"][0]["stale"] is False
+
+    add("je_test", {"attributes": {k: "✓" for k in "ABCDE"}}, "SJ-0988")  # new version
+    w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()
+    assert w["entries"]["je_test"][0]["result"] == "Memuaskan"
+    assert w["entries"]["signoff"][0]["stale"] is True  # changed after sign-off
+    hist = client.get(
+        f"/engagements/{eid}/workpaper/history?kind=je_test&ref=SJ-0988", headers=H
+    ).json()
+    assert len(hist) == 2 and hist[1]["data"]["attributes"]["B"] == "✗"
+    with pytest.raises(psycopg.errors.RaiseException):
+        sql("UPDATE wp_entries SET author = 'x' WHERE engagement_id = %s", (eid,))
+    assert sql("SELECT count(*) AS n FROM audit_log WHERE action = 'workpaper.je_test'"
+               " AND params->>'engagement_id' = %s", (eid,))[0]["n"] == 2  # fmt: skip
+
+    wb = load_workbook(io.BytesIO(client.get(f"/runs/{run_id}/kkp.xlsx", headers=H).content))
+    je4 = wb["JE-4"]
+    r = next(r for r in range(10, 30) if je4.cell(r, 2).value == "SJ-0988")
+    assert [je4.cell(r, k).value for k in range(10, 15)] == ["✓"] * 5
+    assert (
+        wb["JE-6"]["D10"].value == "Indikasi" and wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
+    )

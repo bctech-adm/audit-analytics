@@ -1,0 +1,135 @@
+"""Working paper per engagement: JE-0 memo, JE-4/JE-5 attribute tests, JE-6 findings, sign-offs.
+
+Insert-only versions (table wp_entries); every write is also logged in audit_log.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Literal
+
+import psycopg
+from fastapi import APIRouter, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from app import db, workpaper
+from app.auth import Conn, CurrentTenant
+from app.routes.engagements import latest_gl_run_id, load_engagement
+
+router = APIRouter()
+
+SNAPSHOT_KEYS = ("posting_date", "debit_accounts", "credit_accounts", "criteria", "criteria_count",
+                 "created_by", "approved_by", "description")  # fmt: skip
+
+
+class EntryIn(BaseModel):
+    kind: Literal["memo", "je_test", "topside", "finding", "signoff"]
+    ref: str | None = None
+    data: dict
+    author: str = Field(min_length=1)
+
+
+def load_entries(conn: psycopg.Connection, engagement_id) -> list[dict]:
+    return conn.execute(
+        "SELECT id, kind, ref, data, author, created_at FROM wp_entries"
+        " WHERE engagement_id = %s ORDER BY id",
+        (engagement_id,),
+    ).fetchall()
+
+
+def journal_snapshot(conn: psycopg.Connection, run_id, journal_no: str) -> dict:
+    """The journal as flagged by the run's screening (server-side copy, not client input)."""
+    row = conn.execute(
+        "SELECT data FROM audit_findings WHERE run_id = %s AND test_code = 'je_risk_screening'"
+        " AND data->>'kind' = 'journal' AND data->>'journal_no' = %s LIMIT 1",
+        (run_id, journal_no),
+    ).fetchone()
+    if not row:
+        raise HTTPException(
+            status_code=400,
+            detail=f"jurnal {journal_no} tidak ada di hasil penyaringan run terakhir",
+        )
+    d = row["data"]
+    return {
+        "run_id": str(run_id),
+        "value": d["debit_total"],
+        **{k: d.get(k) for k in SNAPSHOT_KEYS},
+    }
+
+
+def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
+    cur = workpaper.current(load_entries(conn, engagement_id))
+    run_id = latest_gl_run_id(conn, tenant_id, engagement_id)
+    h = workpaper.state_hash(cur, run_id)
+    for e in cur["je_test"] + cur["topside"]:
+        e["result"] = workpaper.attribute_result(e["data"]["attributes"])
+    for e in cur["signoff"]:
+        e["stale"] = e["data"].get("state_hash") != h
+    return {
+        "entries": cur,
+        "summary": workpaper.summary(cur),
+        "state_hash": h,
+        "latest_run_id": run_id,
+    }
+
+
+@router.get("/engagements/{engagement_id}/workpaper")
+def get_workpaper(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
+    load_engagement(conn, tenant.id, engagement_id)
+    return build_workpaper(conn, tenant.id, engagement_id)
+
+
+@router.get("/engagements/{engagement_id}/workpaper/history")
+def get_history(
+    engagement_id: uuid.UUID, kind: str, ref: str, conn: Conn, tenant: CurrentTenant
+) -> list[dict]:
+    load_engagement(conn, tenant.id, engagement_id)
+    return conn.execute(
+        "SELECT id, kind, ref, data, author, created_at FROM wp_entries"
+        " WHERE engagement_id = %s AND kind = %s AND ref = %s ORDER BY id DESC",
+        (engagement_id, kind, ref),
+    ).fetchall()
+
+
+@router.post("/engagements/{engagement_id}/workpaper", status_code=201)
+def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: CurrentTenant) -> dict:
+    load_engagement(conn, tenant.id, engagement_id)
+    ref = body.ref.strip() if body.ref else None
+    try:
+        data = workpaper.validate_data(body.kind, ref, body.data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    with conn.transaction():
+        # serialise writers per engagement (finding numbers, sign-off hash)
+        conn.execute("SELECT 1 FROM engagements WHERE id = %s FOR UPDATE", (engagement_id,))
+        entries = load_entries(conn, engagement_id)
+        if body.kind == "memo":
+            ref = "je0"
+        elif body.kind == "finding" and not ref:
+            ref = workpaper.next_finding_ref(entries)
+        if body.kind == "je_test":
+            run_id = latest_gl_run_id(conn, tenant.id, engagement_id)
+            if not run_id:
+                raise HTTPException(status_code=409, detail="belum ada run uji jurnal yang selesai")
+            data["snapshot"] = journal_snapshot(conn, run_id, ref)
+        if body.kind == "signoff":
+            cur = workpaper.current(entries)
+            data["state_hash"] = workpaper.state_hash(
+                cur, latest_gl_run_id(conn, tenant.id, engagement_id)
+            )
+        row = conn.execute(
+            "INSERT INTO wp_entries (tenant_id, engagement_id, kind, ref, data, author)"
+            " VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, kind, ref, data, author, created_at",
+            (tenant.id, engagement_id, body.kind, ref, Jsonb(data), body.author.strip()),
+        ).fetchone()
+        db.log_action(
+            conn,
+            action=f"workpaper.{body.kind}",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            params={"engagement_id": str(engagement_id), "ref": ref, "author": body.author},
+            result={"entry_id": row["id"], "data": data},
+        )
+    return row

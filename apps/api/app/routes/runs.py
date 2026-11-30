@@ -16,9 +16,10 @@ from audit_engine.integrity.hashing import hash_records
 from audit_engine.reports.kkp_je import build_kkp_je
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from app import db
+from app import db, workpaper
 from app.auth import Conn, CurrentTenant
 from app.routes.templates import XLSX_MEDIA
+from app.routes.workpaper import load_entries
 
 router = APIRouter()
 
@@ -138,6 +139,7 @@ def get_kkp_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Respon
     findings: dict[str, list[dict]] = {}
     for f in fetch_findings(conn, run_id, None):
         findings.setdefault(f["test_code"], []).append(f)
+    wp = workpaper.current(load_entries(conn, up["engagement_id"])) if up["engagement_id"] else {}
     generated_at = datetime.now(UTC).isoformat(timespec="seconds")
     xlsx = build_kkp_je(
         engagement={
@@ -160,6 +162,7 @@ def get_kkp_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Respon
             "tb_dataset_sha256": (run["datasets"].get("tb") or {}).get("dataset_sha256"),
             "generated_at": generated_at,
         },
+        workpaper=wp,
     )
     with conn.transaction():
         db.log_action(

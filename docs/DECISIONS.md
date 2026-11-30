@@ -48,3 +48,7 @@ One line per decision. Claude reads this before asking questions and must not re
 | 2026-11-30 | GL run in an engagement auto-uses the latest ingested TB and adds `tb_rollforward`; K2 default window = period_end −3 / +15 days | Matches the sample KKP (28 Dec – 15 Jan); zero-config for the common case |
 | 2026-11-30 | Test summaries are findings with `data.kind = "summary"` (detail rows `kind = journal/rollforward/unbalanced_journal`) | No schema change; dashboard reads one finding per test |
 | 2026-11-30 | KKP export generated on demand from persisted findings + re-verified GL dataset; logged `report.export` with workbook sha256 | Workbook always reproducible from the audited run |
+| 2026-11-30 | Phase 2 working paper = one insert-only table `wp_entries` (kind memo/je_test/topside/finding/signoff), latest version per ref is current; delete = new version with `deleted: true` | Full edit history for review, same append-only guarantee as raw data |
+| 2026-11-30 | JE-4 rows store a server-side snapshot of the journal from the latest run; only screened journals can be tested | Tested population is provably the screened one, not client input |
+| 2026-11-30 | Sign-off stores a hash of the current entry versions + latest run; later changes mark it stale | Reviewer sign-off must refer to a fixed state (audit-grade review trail) |
+| 2026-11-30 | Entry author = name typed by the user (remembered per browser) until real user auth (TODO #2) | No auth system yet; audit_log still records the API-key actor |

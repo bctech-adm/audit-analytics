@@ -29,37 +29,44 @@ import type {
   Overview,
   RollforwardRow,
   RowsResponse,
+  Workpaper,
 } from "@/lib/types";
 
 const PAGE = 50;
 
-async function fetchOverview(id: string): Promise<[Overview, Finding[]]> {
-  const o = await api<Overview>(`/engagements/${id}/overview`);
+async function fetchOverview(id: string): Promise<[Overview, Finding[], Workpaper]> {
+  const [o, wp] = await Promise.all([
+    api<Overview>(`/engagements/${id}/overview`),
+    api<Workpaper>(`/engagements/${id}/workpaper`),
+  ]);
   const f = o.latest_run ? await api<Finding[]>(`/runs/${o.latest_run.id}/findings`) : [];
-  return [o, f];
+  return [o, f, wp];
 }
 
 export default function EngagementPage() {
   const { id } = useParams<{ id: string }>();
   const [ov, setOv] = useState<Overview | null>(null);
   const [findings, setFindings] = useState<Finding[] | null>(null);
+  const [wp, setWp] = useState<Workpaper | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(
     () =>
-      fetchOverview(id).then(([o, f]) => {
+      fetchOverview(id).then(([o, f, w]) => {
         setOv(o);
         setFindings(f);
+        setWp(w);
       }),
     [id],
   );
 
   useEffect(() => {
     fetchOverview(id)
-      .then(([o, f]) => {
+      .then(([o, f, w]) => {
         setOv(o);
         setFindings(f);
+        setWp(w);
       })
       .catch((e) => setError(errorText(e)));
   }, [id]);
@@ -116,8 +123,13 @@ export default function EngagementPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {run && (
+              <Link className="btn" href={`/engagements/${eng.id}/kertas-kerja`}>
+                Kertas kerja (JE-4/5/6)
+              </Link>
+            )}
             {run && run.test_codes.includes("je_risk_screening") && (
-              <a className="btn" href={`/api/runs/${run.id}/kkp.xlsx`}>
+              <a className="btn-outline" href={`/api/runs/${run.id}/kkp.xlsx`}>
                 Unduh KKP Uji Jurnal (.xlsx)
               </a>
             )}
@@ -154,6 +166,8 @@ export default function EngagementPage() {
       ) : (
         <Results ov={ov} findings={findings ?? []} glUploadId={run.upload_id} />
       )}
+
+      {run && wp && <WorkpaperProgress engagementId={eng.id} wp={wp} prio={ov.summaries.je_risk_screening?.data.priority_journals ?? 0} />}
 
       <ScreeningParams engagement={eng} onSaved={load} />
 
@@ -711,6 +725,36 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
           </div>
         </form>
       )}
+    </section>
+  );
+}
+
+function WorkpaperProgress({ engagementId, wp, prio }: { engagementId: string; wp: Workpaper; prio: number }) {
+  const s = wp.summary;
+  const signed = wp.entries.signoff;
+  const stale = signed.filter((x) => x.stale).length;
+  return (
+    <section className="card space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="h2 mb-0">Progres kertas kerja</h2>
+        <Link className="underline text-sm" href={`/engagements/${engagementId}/kertas-kerja`}>
+          Buka kertas kerja →
+        </Link>
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <StatusLine status={s.je_tested >= prio && s.je_incomplete === 0 && prio > 0 ? "good" : "warning"}>
+          JE-4: {formatInt(s.je_tested)} dari {formatInt(prio)} jurnal prioritas diuji ({s.je_incomplete} belum selesai)
+        </StatusLine>
+        <StatusLine status={s.je_exceptions + s.topside_exceptions ? "critical" : "good"}>
+          {s.je_exceptions + s.topside_exceptions} pengecualian
+        </StatusLine>
+        <StatusLine status={s.fraud_indications ? "critical" : s.findings_open ? "warning" : "good"}>
+          JE-6: {s.findings} temuan ({s.findings_open} terbuka) · salah saji {formatRp(s.misstatement_total)}
+        </StatusLine>
+        <StatusLine status={signed.length === 0 ? "none" : stale ? "warning" : "good"}>
+          {signed.length} paraf{stale ? ` (${stale} kedaluwarsa)` : ""}
+        </StatusLine>
+      </div>
     </section>
   );
 }

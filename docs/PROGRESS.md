@@ -9,7 +9,9 @@
 - Fixtures `scripts/fixtures/je/*_maju_bersama.csv` reproduce the sample KKP numbers (13 journals, 7 ≥1 criterion, 6 ≥2); `scripts/gen_je_sample.py` also makes a 50k-line GL (engine: 0.1 s)
 - Verified: `make lint`, `make test`, API/worker integration tests vs throwaway Postgres, `make smoke` (bank + JE flow)
 
-**Next (JE):** Phase 2 in-app JE-4/5 attribute testing + JE-6 findings register + sign-off (append-only); then Phase 3 fixed assets / AR / AP / inventory templates.
+**Done (2026-11-30) — Phase 2 working paper:** migration 0004 `wp_entries` (insert-only, versioned); API `/engagements/{id}/workpaper` (+history); page `/engagements/{id}/kertas-kerja` with tabs JE-4 (A–E ticks, auto result, "Buat temuan"), JE-5 (TB→FS recon + top-side tests), JE-6 findings register, JE-0 memo, sign-off bound to a state hash (stale after changes); dashboard progress card; KKP export fills all of it. Verified: make lint/test, API+worker integration (40/14), make smoke.
+
+**Next (JE):** Phase 3 — fixed assets / AR / AP / inventory templates + tests; real user auth so sign-off names are authenticated (TODO #2).
 
 **Done (2026-11-30):**
 - Foundation: SQL migrations (0001 schema + append-only triggers, 0002 write-once guards), seed template `bank-statement` v1, `docs/API.md`, `docs/DATA-MODEL.md`
@@ -35,6 +37,7 @@
 - Expected data scale (rows/file) still unknown — validation of 100k rows takes ~1s
 
 ## History (last 3 sessions)
+- 2026-11-30: Phase 2 working paper (JE-4/5/6, memo, sign-off)
 - 2026-11-30: JE testing (GL/TB, engagements, K1–K10, rollforward, KKP export, Indonesian dashboard)
 - 2026-11-30: foundation → engine/api/worker/web in parallel → integration, smoke E2E, integrity fixes
 - 2026-11-30: project scaffolded & documented

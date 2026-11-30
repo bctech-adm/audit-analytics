@@ -337,3 +337,99 @@ export interface RollforwardRow {
   difference: number;
   in_tb: boolean;
 }
+
+// --- Working paper (docs/API.md "Working paper") ---
+
+export type Tick = "✓" | "✗" | "N/A" | null;
+export type Attributes = Partial<Record<"A" | "B" | "C" | "D" | "E", Tick>>;
+export type WpKind = "memo" | "je_test" | "topside" | "finding" | "signoff";
+
+export interface WpEntry<T = Record<string, unknown>> {
+  id: number;
+  kind: WpKind;
+  ref: string;
+  data: T;
+  author: string;
+  created_at: string;
+  result?: string;
+  stale?: boolean;
+}
+
+export interface MemoData {
+  risk_ref?: string;
+  scope?: string;
+  conclusion?: string;
+  profit_per_tb?: number | null;
+  topside_net?: number | null;
+  profit_per_fs?: number | null;
+}
+
+export interface JeTestData {
+  attributes: Attributes;
+  reversal?: "Ya" | "Tidak" | null;
+  documents?: string;
+  wp_ref?: string;
+  finding_ref?: string;
+  deleted?: boolean;
+  snapshot?: { run_id: string; value: number; posting_date: string; criteria: string[] };
+}
+
+export interface TopsideData {
+  type: string;
+  description?: string;
+  debit_account?: string;
+  credit_account?: string;
+  amount?: number | null;
+  made_by?: string;
+  approved_by?: string;
+  attributes: Attributes;
+  notes?: string;
+  finding_ref?: string;
+  deleted?: boolean;
+}
+
+export interface FindingData {
+  journal_ref?: string;
+  source: "JE-4" | "JE-5" | "Lainnya";
+  description: string;
+  category: string;
+  misstatement?: number | null;
+  assertions?: string;
+  follow_up?: string;
+  communicated_via?: string | null;
+  management_response?: string;
+  status: "Terbuka" | "Selesai";
+  deleted?: boolean;
+}
+
+export interface SignoffData {
+  name: string;
+  date: string;
+  state_hash?: string;
+}
+
+export interface WorkpaperSummary {
+  je_tested: number;
+  je_tested_value: number;
+  je_exceptions: number;
+  je_incomplete: number;
+  topside_tested: number;
+  topside_exceptions: number;
+  findings: number;
+  findings_open: number;
+  misstatement_total: number;
+  fraud_indications: number;
+}
+
+export interface Workpaper {
+  entries: {
+    memo: WpEntry<MemoData>[];
+    je_test: WpEntry<JeTestData>[];
+    topside: WpEntry<TopsideData>[];
+    finding: WpEntry<FindingData>[];
+    signoff: WpEntry<SignoffData>[];
+  };
+  summary: WorkpaperSummary;
+  state_hash: string;
+  latest_run_id: string | null;
+}
