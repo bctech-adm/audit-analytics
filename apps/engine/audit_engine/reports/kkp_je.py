@@ -112,6 +112,8 @@ def build_kkp_je(
 
     _je0(wb.active, engagement, bal, rf_sum, scr, provenance, memo, wp.get("signoff", []))
     _je2(wb.create_sheet("JE-2"), bal, findings)
+    if findings.get("gl_running_balance"):
+        _je2b(wb.create_sheet("JE-2B"), findings["gl_running_balance"])
     _je3(wb.create_sheet("JE-3"), scr, screening_params)
     _je3b(wb.create_sheet("JE-3B"), findings.get("contra_accounts", []))
     _je4(
@@ -223,6 +225,10 @@ def _je2(ws, bal, findings) -> None:
     )
     _kv(ws, 13, "Kesimpulan rollforward",
         rf_f["summary"] if rf_f else "Tidak dapat diuji: TB belum tersedia. Kelengkapan populasi GL belum terbukti.")  # fmt: skip
+    gl_f = next((f for f in findings.get("gl_running_balance", [])
+                 if f["data"].get("kind") == "summary"), None)  # fmt: skip
+    if gl_f:
+        _kv(ws, 14, "Saldo berjalan GL (bukan pengganti TB)", f"{gl_f['summary']} (rincian: JE-2B)")
     for r in (12, 13):
         f = bal_f if r == 12 else rf_f
         if f and f["severity"] == "error":
@@ -254,6 +260,37 @@ def _je2(ws, bal, findings) -> None:
             c = ws.cell(r, i, f"=SUM({col}17:{col}{r - 1})")
             c.number_format, c.font = MONEY, BOLD
     _widths(ws, [44, 34, 20, 20, 20, 20, 20, 16, 40])
+
+
+def _je2b(ws, findings: list[dict]) -> None:
+    _title(ws, "JE-2B — Konsistensi Saldo Berjalan Buku Besar",
+           "Saldo sebelumnya + debit – kredit = saldo akhir, per akun. Hanya membuktikan "
+           "konsistensi di dalam file klien; tidak menggantikan rollforward ke TB.")  # fmt: skip
+    _kv(ws, 3, "Kesimpulan", next(f["summary"] for f in findings if f["data"]["kind"] == "summary"))
+    _header(ws, 5, ["No Akun", "Nama Akun", "Saldo Awal (tersirat)", "Mutasi Debit",
+                    "Mutasi Kredit", "Saldo Akhir", "Status", "Baris Putus",
+                    "Penjelasan Auditor"])  # fmt: skip
+    label = {"ok": "Konsisten", "reordered": "Urutan berubah, lengkap", "break": "Putus"}
+    r = 6
+    for d in _of_kind(findings, "gl_balance"):
+        vals = [", ".join(d["accounts"]), d["account_name"], d["opening"], d["debit"],
+                d["credit"], d["closing"], label[d["status"]], d["break_count"]]  # fmt: skip
+        for i, v in enumerate(vals, 1):
+            c = ws.cell(r, i, v)
+            if 3 <= i <= 6:
+                c.number_format = MONEY
+        if d["status"] == "break":
+            ws.cell(r, 7).font = ERR_FONT
+        if d["status"] != "ok":
+            ws.cell(r, 9).fill = INPUT_FILL
+        r += 1
+    conflicts = [f for f in findings if f["data"]["kind"] == "account_conflict"]
+    if conflicts:
+        ws.cell(r + 1, 1, "KONFLIK NOMOR / NAMA AKUN").font = BOLD
+        for i, f in enumerate(conflicts, r + 2):
+            ws.cell(i, 1, f["summary"])
+            ws.cell(i, 9).fill = INPUT_FILL
+    _widths(ws, [20, 40, 22, 22, 22, 22, 24, 12, 50])
 
 
 def _je3(ws, scr, p) -> None:

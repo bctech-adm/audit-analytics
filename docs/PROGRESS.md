@@ -1,6 +1,12 @@
 # Progress
 
 ## Current
+**Done (2026-12-03, branch `feat/je-testing`) — running balance of the client's GL (no TB available):**
+- Test `gl_running_balance`, template `general-ledger` v2 (optional Saldo Akhir), KKP sheet JE-2B, dashboard section; labelled "bukan pengganti TB"
+- Verified: lint, tests, API+worker integration; smoke + real PT AHB GL against api/worker/web run from source. Docker images NOT built (slow network)
+- PT AHB: 76 of 77 accounts consistent, 8001 only reordered, 3 account number/name conflicts (83 PPh 21 lines carry 2101 = Hutang Usaha)
+- **Next:** `make build && make up`, re-upload the PT AHB GL with template v2; K11 limits still to be tuned (44 of 195 pairs flagged)
+
 **Done (2026-12-03, branch `feat/je-testing`) — contra-account anomalies (K11):**
 - `tests/_contra.py` + test `contra_accounts` + criterion K11; KKP sheet JE-3B; dashboard section with anomaly list and account explorer; params editor (limits, account categories)
 - Web proxy now forwards PATCH (saving engagement params from the browser always returned 405 before)

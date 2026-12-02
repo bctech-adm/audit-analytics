@@ -32,7 +32,8 @@ function UploadForm() {
         setTemplates(t);
         setEngagements(e);
         const wanted = params.get("template");
-        const pick = t.find((x) => x.code === wanted) ?? t[0];
+        // the list is ordered by version: the last match is the latest
+        const pick = t.filter((x) => x.code === wanted).at(-1) ?? t[0];
         if (pick) setTemplateId(pick.id);
       })
       .catch((e) => setError(`Gagal memuat template. ${errorText(e)}`));

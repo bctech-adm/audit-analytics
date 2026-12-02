@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CriteriaBars, MonthlyColumns } from "@/components/charts";
+import { GlBalance } from "@/components/gl-balance";
 import { ContraAccounts } from "@/components/contra-accounts";
 import { GlLines } from "@/components/gl-lines";
 import { Badge, ErrorBox, Hash, StatTile, StatusLine } from "@/components/ui";
@@ -298,6 +299,7 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
   const bal = ov.summaries.je_balance;
   const scr = ov.summaries.je_risk_screening;
   const rf = ov.summaries.tb_rollforward;
+  const glb = ov.summaries.gl_running_balance;
   const contra = ov.summaries.contra_accounts;
   const [criterion, setCriterion] = useState<string | null>(null);
 
@@ -381,6 +383,21 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
           <StatusLine status={rf ? (rfOk ? "good" : "critical") : "none"}>
             <b>Rollforward:</b> {rf?.summary ?? "tidak dapat diuji — TB belum tersedia, kelengkapan populasi GL belum terbukti. Unggah TB lalu jalankan ulang."}
           </StatusLine>
+          {glb && (
+            <StatusLine
+              status={
+                glb.data.untestable
+                  ? "none"
+                  : glb.severity === "error"
+                    ? "critical"
+                    : glb.severity === "warning"
+                      ? "warning"
+                      : "good"
+              }
+            >
+              <b>Saldo berjalan GL (bukan pengganti TB):</b> {glb.summary}
+            </StatusLine>
+          )}
           {unbalanced.length > 0 && (
             <ul className="ml-6 list-disc text-sm">
               {unbalanced.slice(0, 10).map((f) => (
@@ -415,6 +432,8 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
       )}
 
       {contra && <ContraAccounts summary={contra} pairs={contraPairs} glUploadId={glUploadId} />}
+
+      <GlBalance findings={findings} />
 
       {rf && <RollforwardTable rows={rollforward} total={rf.data} />}
     </>

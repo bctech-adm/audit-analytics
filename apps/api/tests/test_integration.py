@@ -411,6 +411,7 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert run["test_codes"] == [
         "je_balance",
         "je_risk_screening",
+        "gl_running_balance",
         "tb_rollforward",
         "contra_accounts",
     ]
@@ -571,6 +572,7 @@ def test_layout_and_derived_journal_numbers(client):
     assert [i["field"] for i in res["validation"]["issues"]] == ["journal_no"]
     rows = client.get(f"/uploads/{uid}/rows", headers=H).json()["rows"]
     assert {r["data"]["journal_no"] for r in rows} == {"AUTO-00001"}
+    assert "balance" in rows[0]["data"]  # latest GL template (v2)
 
     log = client.get(f"/audit-log?upload_id={uid}", headers=H).json()
     assert [e["action"] for e in log].count("layout.update") == 2

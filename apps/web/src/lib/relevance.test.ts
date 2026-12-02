@@ -21,6 +21,10 @@ describe("irrelevantReason", () => {
     expect(gl("tb_rollforward")).not.toBeNull();
     expect(gl("tb_rollforward", "rename", true)).toBeNull();
     expect(gl("je_balance")).toBeNull();
+    expect(gl("gl_running_balance")).not.toBeNull();
+    const withBalance = mapped("rename");
+    withBalance.mapping.rules[0].target_field = "balance";
+    expect(irrelevantReason("gl_running_balance", "general-ledger", withBalance, false)).toBeNull();
   });
 
   it("keeps duplicates and gaps for other templates", () => {

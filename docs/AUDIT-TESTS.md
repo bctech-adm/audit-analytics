@@ -30,6 +30,7 @@ Template `general-ledger` v1 (roles `id, date`=posting date`, account, account_n
 |---|---|---|
 | `je_balance` | id, debit, credit (+date) | JE-2A: total Dr = Cr, unbalanced journals, posting range, monthly volume (`kind=summary` + `kind=unbalanced_journal`) |
 | `je_risk_screening` | id, date, account, debit, credit (+description, created_by, approved_by, source) | JE-3: K1–K11 per line, journal hits a criterion if any line does (`kind=summary` with per-criterion counts/values + one `kind=journal` per flagged journal, warning when ≥ `priority_min_criteria`). K1/K3/K8 are `untestable` (reason, `used=false`) when their source/user column is entirely empty |
+| `gl_running_balance` | account, debit, credit, balance (+account_name) | JE-2B: previous balance + Dr − Cr = balance per account: `ok`, `reordered` (complete chain, other order) or `break` (lines missing/changed); account number/name conflicts. Internal consistency only, not a TB rollforward. Dormant accounts and lines missing before the first line are not visible |
 | `tb_rollforward` | account, debit, credit + **dataset `tb`** | JE-2B: TB opening + GL movements = TB closing per account; error when \|diff\| ≥ 1 or account missing in TB |
 | `contra_accounts` | id, date, account, debit, credit (+account_name) | JE-3B: every (debit account, credit account) pair (`kind=summary` + one `kind=contra_pair` per pair, warning when anomalous, 20 largest journals each). Same logic as K11 (`tests/_contra.py`) |
 

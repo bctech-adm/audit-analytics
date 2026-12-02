@@ -341,6 +341,28 @@ export interface RollforwardSummary {
   difference: number;
 }
 
+export interface GlBalanceSummary {
+  kind: "summary";
+  untestable: string | null; // reason; the counts are absent then
+  account_count?: number;
+  break_count?: number;
+  reordered_count?: number;
+  conflict_count?: number;
+}
+
+export interface GlBalanceRow {
+  kind: "gl_balance";
+  accounts: string[];
+  account_name: string;
+  status: "ok" | "reordered" | "break";
+  lines: number;
+  opening: number | null; // null: equal to closing, order lost
+  debit: number;
+  credit: number;
+  closing: number | null;
+  break_count: number;
+}
+
 export interface ContraSummary {
   kind: "summary";
   journal_count: number;
@@ -390,6 +412,7 @@ export interface Overview {
     je_risk_screening?: SummaryFinding<ScreeningSummary>;
     tb_rollforward?: SummaryFinding<RollforwardSummary>;
     contra_accounts?: SummaryFinding<ContraSummary>;
+    gl_running_balance?: SummaryFinding<GlBalanceSummary>;
   };
 }
 
