@@ -276,6 +276,9 @@ def test_validation_errors_keep_status_mapping(client, bank_template):
     # full issue list is kept for the client to fix the mapping
     v = client.get(f"/uploads/{uid}/validation", headers=H).json()
     assert v["attempt"] == 1 and any(i["field"] == "transaction_date" for i in v["issues"])
+    # a failed mapping is not offered to the next upload of the same shape
+    profile = upload_csv(client, bank_template["id"]).json()["profile"]
+    assert profile is None or profile["id"] != res["mapping_profile_id"]
 
 
 def test_bad_rule_400_logged_as_rejected(client, bank_template):
@@ -506,3 +509,61 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert (
         wb["JE-6"]["D10"].value == "Indikasi" and wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
     )
+
+
+GL_NO_JOURNAL = (
+    "BUKU BESAR;;;;;\nPT CONTOH;;;;;\n"
+    "Tanggal;No Akun;Nama Akun;Keterangan;Debit;Kredit\n"
+    ";1101;Kas;Saldo Awal;;\n"
+    "03/01/2024;1101;Kas;Setor modal;1.000,50;0\n"
+    "03/01/2024;3101;Modal;Setor modal;0;1.000,50\n"
+)
+
+
+def test_layout_and_derived_journal_numbers(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = upload_csv(client, tpls["general-ledger"]["id"], content=GL_NO_JOURNAL, name="gl.csv")
+    assert r.status_code == 201, r.text
+    up = r.json()
+    uid = up["id"]
+    assert up["layout"]["header_row"] == 3
+    assert up["file_preview"]["kept_rows"] == 2
+    assert up["file_preview"]["excluded"]["by_reason"] == {"blank": 1}
+
+    # human correction: wrong header, then back; each change is logged
+    def layout(**body):
+        return client.post(f"/uploads/{uid}/layout", headers=H, json={"sheet": "", **body})
+
+    assert layout(header_row=99).status_code == 400
+    assert layout(skip=[{"kind": "zz"}]).status_code == 400
+    assert layout(header_row=1).json()["headers"][0] == "BUKU BESAR"
+    up = layout(header_row=3).json()
+    assert up["file_preview"]["excluded"]["count"] == 1
+
+    option = up["journal_options"][0]
+    assert (option["journals"], option["unbalanced"]) == (1, 0)
+    rules = [
+        {k: s[k] for k in ("source_column", "target_field", "transform")}
+        for s in up["suggestions"]
+        if s["target_field"]
+    ]
+    bad = {**option["rule"], "transform": {**option["rule"]["transform"], "columns": ["zz"]}}
+    url = f"/uploads/{uid}/mapping"
+    body = {"rules": [*rules, bad], "confirmed_by": "it@x"}
+    assert client.post(url, headers=H, json=body).status_code == 400
+    body["rules"] = [*rules, option["rule"]]
+    res = client.post(url, headers=H, json=body).json()
+    assert res["status"] == "ingested" and res["row_count"] == 2
+    assert [i["field"] for i in res["validation"]["issues"]] == ["journal_no"]
+    rows = client.get(f"/uploads/{uid}/rows", headers=H).json()["rows"]
+    assert {r["data"]["journal_no"] for r in rows} == {"AUTO-00001"}
+
+    log = client.get(f"/audit-log?upload_id={uid}", headers=H).json()
+    assert [e["action"] for e in log].count("layout.update") == 2
+    ingested = next(e for e in log if e["action"] == "ingest")["result"]
+    assert ingested["excluded"] == {"count": 1, "by_reason": {"blank": 1}, "rows": [4]}
+    assert ingested["layout"]["header_row"] == 3
+    # frozen once ingested, in the API and in the DB
+    assert layout(header_row=1).status_code == 409
+    with pytest.raises(psycopg.errors.RaiseException):
+        sql("UPDATE uploads SET layout = NULL WHERE id = %s RETURNING id", (uid,))

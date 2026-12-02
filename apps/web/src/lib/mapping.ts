@@ -59,6 +59,25 @@ export function initialRows(fields: TemplateField[], upload: Upload): MappingRow
   return rows;
 }
 
+/** Replace whatever fills the rule's target field by this rule (row order is kept). */
+export function applyRule(rows: MappingRow[], rule: MappingRule): MappingRow[] {
+  const filled = {
+    source_column: rule.source_column,
+    transformText: toText(rule.transform),
+    confidence: null,
+  };
+  return rows
+    .filter((r) => r.target_field !== rule.target_field || !r.derived)
+    .flatMap((r) => {
+      if (r.target_field !== rule.target_field) return [r];
+      if (rule.source_column !== null) return [{ ...r, ...filled }];
+      return [
+        { ...r, source_column: null, transformText: "", confidence: null },
+        { ...r, ...filled, derived: true },
+      ];
+    });
+}
+
 /**
  * Assemble the POST /uploads/{id}/mapping rules from the table rows.
  * - direct rows without a source column are skipped (field not mapped);

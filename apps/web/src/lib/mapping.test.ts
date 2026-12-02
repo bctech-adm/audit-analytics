@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRules, initialRows, type MappingRow } from "./mapping";
+import { applyRule, buildRules, initialRows, type MappingRow } from "./mapping";
 import type { TemplateField, Upload } from "./types";
 
 const field = (key: string): TemplateField => ({
@@ -92,5 +92,29 @@ describe("buildRules", () => {
     expect(() => buildRules([row({ target_field: "amount", source_column: "X", transformText: "[1]" })])).toThrow(
       "amount: transform must be a JSON object",
     );
+  });
+});
+
+describe("applyRule", () => {
+  const rows = initialRows(
+    fields,
+    upload({
+      suggestions: [
+        { source_column: "Keterangan", target_field: "description", confidence: 0.9, transform: { kind: "rename" } },
+      ],
+    }),
+  );
+  const transform = { kind: "journal_key", method: "group" };
+
+  it("replaces a mapped column by a derived rule, and is idempotent", () => {
+    const rule = { source_column: null, target_field: "description", transform };
+    const once = applyRule(rows, rule);
+    expect(buildRules(once)).toEqual([rule]);
+    expect(applyRule(once, rule)).toEqual(once);
+  });
+
+  it("keeps a source column when the rule has one", () => {
+    const rule = { source_column: "Keterangan", target_field: "description", transform };
+    expect(buildRules(applyRule(rows, rule))).toEqual([rule]);
   });
 });

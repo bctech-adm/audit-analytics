@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { LayoutPanel } from "@/components/layout-panel";
 import { Badge, ErrorBox, Hash } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { canConfirmMapping, canRunAudit, formatCell, formatDate } from "@/lib/format";
-import { buildRules, initialRows, type MappingRow } from "@/lib/mapping";
+import { applyRule, buildRules, initialRows, type MappingRow } from "@/lib/mapping";
 import type {
   AuditEnqueued,
+  JournalOption,
+  LayoutChange,
   MappingResult,
   RunSummary,
   Template,
@@ -71,6 +74,19 @@ export default function UploadDetailPage() {
 
   function updateRow(i: number, patch: Partial<MappingRow>) {
     setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  }
+
+  async function changeLayout(change: LayoutChange) {
+    setError(null);
+    setBusy(true);
+    try {
+      await postJson<Upload>(`/uploads/${id}/layout`, change);
+      apply(await fetchUploadData(id), true);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirmMapping() {
@@ -147,6 +163,8 @@ export default function UploadDetailPage() {
         <Hash label="dataset_sha256" value={upload.dataset_sha256} />
         {upload.error && <p className="text-sm text-red-700 dark:text-red-300">Galat: {upload.error}</p>}
       </section>
+
+      <LayoutPanel upload={upload} editable={editable} busy={busy} onChange={changeLayout} />
 
       <section className="card">
         <h2 className="h2">Kolom sumber &amp; contoh data</h2>
@@ -235,6 +253,12 @@ export default function UploadDetailPage() {
             </tbody>
           </table>
         </div>
+        {editable && upload.journal_options.length > 0 && (
+          <JournalOptions
+            options={upload.journal_options}
+            onUse={(o) => setRows((prev) => applyRule(prev, o.rule))}
+          />
+        )}
         {editable && (
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1">
@@ -339,6 +363,44 @@ export default function UploadDetailPage() {
           </table>
         )}
       </section>
+    </div>
+  );
+}
+
+function JournalOptions({
+  options,
+  onUse,
+}: {
+  options: JournalOption[];
+  onUse: (o: JournalOption) => void;
+}) {
+  const label = (o: JournalOption) => {
+    const t = o.rule.transform as { date: string; columns?: string[] };
+    const same = `Satu jurnal = ${[t.date, ...(t.columns ?? [])].join(" + ")} sama`;
+    if (o.method === "group") return same;
+    return o.method === "group_match"
+      ? `${same}, lalu selisih debit/kredit pada tanggal yang sama yang saling menutup digabung (${o.merged} jurnal gabungan bertanda AUTO-M…, perlu ditelaah)`
+      : `Baris berurutan pada ${t.date} yang sama sampai debit = kredit`;
+  };
+  return (
+    <div className="space-y-2 rounded-md border border-amber-500/50 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+      <p>
+        <b>File ini tidak memiliki No Jurnal yang lengkap.</b> Pilih cara membentuk nomor jurnal (ditandai{" "}
+        <span className="font-mono">AUTO-…</span>), atau minta nomor jurnal ke klien. Baris yang sudah bernomor tidak
+        diubah.
+      </p>
+      <ul className="space-y-1">
+        {options.map((o) => (
+          <li key={o.method} className="flex flex-wrap items-center gap-2">
+            <button className="btn-outline" onClick={() => onUse(o)}>
+              Pakai
+            </button>
+            <span>
+              {label(o)}: {o.journals} jurnal, {o.unbalanced} tidak seimbang ({o.unbalanced_lines} baris)
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -100,7 +100,52 @@ export interface ValidationSummary {
   issues: ValidationIssue[];
 }
 
+export type SkipRule =
+  | { kind: "repeated_header" }
+  | { kind: "blank"; columns: string[] }
+  | { kind: "total"; blank_column: string };
+
+export interface FileLayout {
+  sheet: string;
+  delimiter: string | null;
+  header_row: number;
+  skip: SkipRule[];
+  fill_down: string[];
+}
+
+/** POST /uploads/{id}/layout body; omitted header_row/skip are detected by the server. */
+export interface LayoutChange {
+  sheet: string;
+  header_row?: number;
+  skip?: SkipRule[];
+  fill_down?: string[];
+}
+
+export interface FilePreview {
+  sheets: string[];
+  rows: (string | null)[][];
+  kept_rows: number;
+  excluded: {
+    count: number;
+    by_reason: Record<string, number>;
+    rows: { row: number; reason: SkipRule["kind"]; cells: (string | null)[] }[];
+  };
+}
+
+/** A ready rule for journal_no when the file has no (complete) journal number. */
+export interface JournalOption {
+  method: "group" | "group_match" | "balance_run";
+  rule: MappingRule;
+  journals: number;
+  merged: number;
+  unbalanced: number;
+  unbalanced_lines: number;
+}
+
 export interface Upload extends UploadSummary {
+  layout: FileLayout | null;
+  file_preview: FilePreview;
+  journal_options: JournalOption[];
   file_size: number;
   error: string | null;
   updated_at: string;
@@ -257,6 +302,7 @@ export interface BalanceSummary {
   row_count: number;
   journal_count: number;
   unbalanced_count: number;
+  derived_journal_count?: number; // absent in runs from before derived journal numbers
   first_posting: string | null;
   last_posting: string | null;
   monthly: MonthPoint[];

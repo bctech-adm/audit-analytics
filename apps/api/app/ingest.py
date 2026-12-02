@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import math
 import uuid
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 import psycopg
 from audit_engine.integrity.hashing import hash_file, hash_records
-from audit_engine.mapping.reader import read_table
-from audit_engine.mapping.transformer import transform
+from audit_engine.mapping.layout import ReadResult, apply_layout
+from audit_engine.mapping.reader import read_grid, read_table
+from audit_engine.mapping.transformer import AUTO_PREFIX, transform
 from audit_engine.validation.validator import FieldDef, coerce, validate
 from psycopg.types.json import Jsonb
 
@@ -27,6 +29,7 @@ TRANSFORM_KINDS = {
     "map",
     "debit_credit_amount",
     "debit_credit_direction",
+    "journal_key",
 }
 DERIVED_KINDS = {"debit_credit_amount", "debit_credit_direction"}
 ISSUES_CAP = 500
@@ -38,6 +41,22 @@ class BadRule(ValueError):
 
 class StatusConflict(Exception):
     """Upload is not in a status that allows the action -> 409."""
+
+
+def read_upload(path: Path, layout: dict | None) -> ReadResult:
+    """The upload's data as its stored layout says (None = upload from before layouts)."""
+    if layout is None:
+        return ReadResult(read_table(path), [], [])
+    return apply_layout(read_grid(path, layout["sheet"], layout["delimiter"]), layout)
+
+
+def excluded_summary(excluded: list[dict]) -> dict:
+    """Audit-trail record of the file rows left out of the dataset."""
+    return {
+        "count": len(excluded),
+        "by_reason": dict(Counter(e["reason"] for e in excluded)),
+        "rows": [e["row"] for e in excluded],
+    }
 
 
 def check_rules(rules: list[dict], headers: list[str], field_keys: list[str]) -> None:
@@ -60,6 +79,24 @@ def check_rules(rules: list[dict], headers: list[str], field_keys: list[str]) ->
             cols = [spec.get("debit"), spec.get("credit")]
             if r.get("source_column") is not None:
                 cols.append(r["source_column"])
+        elif kind == "journal_key":
+            method = spec.get("method")
+            grouped = method in ("group", "group_match")
+            if grouped and isinstance(spec.get("columns"), list) and spec["columns"]:
+                cols = [*spec["columns"]]
+            elif method == "balance_run":
+                cols = []
+            else:
+                raise BadRule(
+                    f"journal_key for {target!r} needs method 'group' + columns or 'balance_run'"
+                )
+            if method != "group":
+                cols += [spec.get("debit"), spec.get("credit")]
+            cols.append(spec.get("date"))
+            if r.get("source_column") is not None:
+                cols.append(r["source_column"])
+            if not spec.get("date_format"):
+                raise BadRule(f"journal_key for {target!r} needs date_format")
         else:
             cols = [r.get("source_column")]
         for col in cols:
@@ -139,10 +176,12 @@ def run_mapping(
     upload_id = upload["id"]
     with conn.transaction():
         locked = conn.execute(
-            "SELECT status FROM uploads WHERE id = %s FOR UPDATE", (upload_id,)
+            "SELECT status, layout FROM uploads WHERE id = %s FOR UPDATE", (upload_id,)
         ).fetchone()
         if locked["status"] not in ("uploaded", "mapping"):
             raise StatusConflict(locked["status"])
+        if locked["layout"] != upload["layout"]:
+            raise StatusConflict("layout changed")
 
         # 1. persist the human-confirmed mapping decision
         profile_id = uuid.uuid4()
@@ -184,7 +223,7 @@ def run_mapping(
             actor=actor,
             tenant_id=tenant_id,
             upload_id=upload_id,
-            params={"rules": rules, "confirmed_by": confirmed_by},
+            params={"rules": rules, "confirmed_by": confirmed_by, "layout": upload["layout"]},
             result={"profile_id": str(profile_id)},
         )
 
@@ -227,10 +266,14 @@ def _validate_and_ingest(
     fields = template["fields"]
     with conn.transaction():
         locked = conn.execute(
-            "SELECT status, mapping_profile_id FROM uploads WHERE id = %s FOR UPDATE",
+            "SELECT status, mapping_profile_id, layout FROM uploads WHERE id = %s FOR UPDATE",
             (upload_id,),
         ).fetchone()
-        if locked["status"] != "mapping" or locked["mapping_profile_id"] != profile_id:
+        if (
+            locked["status"] != "mapping"
+            or locked["mapping_profile_id"] != profile_id
+            or locked["layout"] != upload["layout"]
+        ):
             raise StatusConflict(locked["status"])
 
         # 2. verify the original file is unchanged, then transform + validate
@@ -241,9 +284,9 @@ def _validate_and_ingest(
             "UPDATE uploads SET status = 'validating', updated_at = now() WHERE id = %s",
             (upload_id,),
         )
-        raw = read_table(path)
+        read = read_upload(path, upload["layout"])
         try:
-            canon = transform(raw, rules)
+            canon = transform(read.df, rules)
         except ValueError as e:
             raise BadRule(str(e)) from e
         defs = field_defs(fields)
@@ -252,10 +295,28 @@ def _validate_and_ingest(
                 "row_index": i.row_index,
                 "field": i.field,
                 "severity": getattr(i.severity, "value", i.severity),
-                "message": i.message,
+                "message": i.message
+                + (
+                    f" (baris file {read.source_rows[i.row_index]})"
+                    if i.row_index is not None and read.source_rows
+                    else ""
+                ),
             }
             for i in validate(canon, defs, template["cross_rules"])
         ]
+        for r in rules:
+            if r["transform"]["kind"] == "journal_key":
+                n = int(canon[r["target_field"]].str.starts_with(AUTO_PREFIX).sum())
+                if n:
+                    issues.append(
+                        {
+                            "row_index": None,
+                            "field": r["target_field"],
+                            "severity": "warning",
+                            "message": f"{n} baris tanpa nomor jurnal dari klien; nomor"
+                            f" {AUTO_PREFIX}… dibentuk sistem sesuai pemetaan",
+                        }
+                    )
         # Attempts are counted from the log: a clean attempt leaves no validation_results.
         attempt = conn.execute(
             "SELECT count(*) + 1 AS a FROM audit_log"
@@ -287,7 +348,7 @@ def _validate_and_ingest(
             tenant_id=tenant_id,
             upload_id=upload_id,
             params={"profile_id": str(profile_id), "attempt": attempt},
-            result=counts,
+            result={**counts, "excluded": excluded_summary(read.excluded)},
         )
         result = {
             "status": "mapping",
@@ -339,6 +400,8 @@ def _validate_and_ingest(
                 "row_count": len(records),
                 "dataset_sha256": dataset_sha256,
                 "file_sha256": upload["file_sha256"],
+                "layout": upload["layout"],
+                "excluded": excluded_summary(read.excluded),
             },
         )
         result.update(status="ingested", dataset_sha256=dataset_sha256, row_count=len(records))

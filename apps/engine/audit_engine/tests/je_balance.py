@@ -8,6 +8,7 @@ from __future__ import annotations
 import polars as pl
 
 from audit_engine._types import Finding, Severity
+from audit_engine.mapping.transformer import AUTO_PREFIX
 from audit_engine.tests._util import with_ref
 from audit_engine.tests.registry import register
 
@@ -63,6 +64,8 @@ def je_balance(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
         "row_count": df.height,
         "journal_count": per_j.height,
         "unbalanced_count": unbalanced.height,
+        # journal numbers not from the client but derived by the journal_key mapping
+        "derived_journal_count": int(per_j[jid].str.starts_with(AUTO_PREFIX).sum()),
         "first_posting": str(df[date].min()) if date and df.height else None,
         "last_posting": str(df[date].max()) if date and df.height else None,
         "monthly": _monthly(work, jid, date) if date else [],

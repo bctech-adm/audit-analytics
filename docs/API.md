@@ -50,10 +50,10 @@ Writes audit_log `template.create`.
 ### `POST /uploads` → 201 `Upload`
 `multipart/form-data`: `file` (.csv or .xlsx, ≤ `MAX_UPLOAD_MB` default 50), `template_id`.
 Server: stream file to immutable storage `$UPLOAD_DIR/<upload_id>/<sha256>.<ext>` (write-once, `0o444`),
-SHA-256 of original bytes, `mapping.reader.read_table`, `templates.generator.read_marker` → `source_kind`
+SHA-256 of original bytes, `mapping.layout.detect_layout` + `apply_layout`, `templates.generator.read_marker` → `source_kind`
 (`template` if marker matches the chosen template code, else `raw`), `source_signature`, detector suggestions,
 and the latest saved `mapping_profile` for (tenant, template, signature) if any.
-Writes audit_log `upload.create` (params: filename, size, template_id; result: file_sha256, source_kind, row_count_raw, headers).
+Writes audit_log `upload.create` (params: filename, size, template_id; result: file_sha256, source_kind, row_count_raw, headers, layout).
 
 ### `GET /uploads` → 200 `[UploadSummary]`
 `{id, filename, template_id, source_kind, status, file_sha256, dataset_sha256, row_count, created_at}` newest first.
@@ -72,9 +72,18 @@ Writes audit_log `upload.create` (params: filename, size, template_id; result: f
  "validation": null}
 ```
 - `sample_rows`: first 20 raw rows (`{header: string|null}`), re-read from the stored file.
-- `profile`: `{id, confirmed_by, created_at, rules: [MappingRule]}` of a saved profile matching the signature, else null.
+- `profile`: `{id, confirmed_by, created_at, rules: [MappingRule]}` of the latest profile matching the signature that led to an ingested dataset, else null.
 - `mapping`: the confirmed profile used by this upload (same shape) once confirmed, else null.
 - `validation`: latest `ValidationSummary` (below) or null.
+
+- `layout`: how the file is read (docs/MAPPING.md), null for uploads from before layouts.
+- `file_preview`: `{sheets, rows (first 40 raw rows), kept_rows, excluded: {count, by_reason, rows (max 200)}}`.
+- `journal_options`: `[{method, rule: MappingRule, journals, merged, unbalanced, unbalanced_lines}]`, best first; only while
+  the mapping is open and the file lacks (some) journal numbers.
+
+### `POST /uploads/{id}/layout` → 200 `Upload`
+Body `{sheet, header_row?, skip?, fill_down?}`; omitted `header_row`/`skip` are detected. Status ∈ {uploaded, mapping},
+else 409; a layout that does not fit the file → 400. Resets the mapping (status `uploaded`). Logs `layout.update`.
 
 ### `POST /uploads/{id}/mapping` → 200 `MappingResult`
 Body:
@@ -171,7 +180,7 @@ text → string, bool → bool, empty → `null`. `row_index` = 0-based data row
 | `mapping.reader.read_table(path) -> pl.DataFrame` | csv/xlsx → all-Utf8 df (see docstring) |
 | `mapping.reader.source_signature(headers) -> str` | sha256 of normalized header set |
 | `mapping.detector.suggest(headers, sample_rows, fields) -> list[Suggestion]` | `Suggestion(source_column, target_field, confidence, transform)` |
-| `mapping.transformer.transform(df, rules) -> pl.DataFrame` | kinds: `rename`, `number`, `date`, `map`, `debit_credit_amount`, `debit_credit_direction` → Utf8 canonical columns |
+| `mapping.transformer.transform(df, rules) -> pl.DataFrame` | kinds: `rename`, `number`, `date`, `map`, `debit_credit_amount`, `debit_credit_direction`, `journal_key` → Utf8 canonical columns |
 | `validation.validator.validate(df, fields: list[FieldDef], cross_rules) -> list[Issue]` | `Issue(row_index, field, severity, message)` |
 | `validation.validator.coerce(df, fields) -> pl.DataFrame` | typed canonical df |
 | `templates.generator.generate_xlsx(template, fields, out_path) -> Path` | Data + Petunjuk + hidden `__meta` |

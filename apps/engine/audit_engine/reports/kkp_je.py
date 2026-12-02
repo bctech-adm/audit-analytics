@@ -166,6 +166,10 @@ def _je0(ws, eng, bal, rf, scr, prov, memo, signoffs) -> None:
     ws["A23"] = "RINGKASAN HASIL (otomatis)"
     ws["A23"].font = BOLD
     _kv(ws, 24, "Jumlah nomor jurnal dalam populasi", bal.get("journal_count"))
+    if bal.get("derived_journal_count"):
+        _kv(ws, 22, "Catatan nomor jurnal", f"{bal['derived_journal_count']} nomor jurnal (AUTO-…) "
+            "dibentuk sistem karena data klien tidak memuat No Jurnal; keseimbangan per jurnal "
+            "bergantung pada aturan pengelompokan yang dikonfirmasi auditor.")  # fmt: skip
     _kv(ws, 25, "Kesimpulan integritas data (JE-2)", "='JE-2'!B12")
     _kv(ws, 26, "Kesimpulan rollforward (JE-2)", "='JE-2'!B13")
     _kv(ws, 27, "Jurnal terkena ≥1 kriteria risiko (JE-3)", scr.get("flagged_journals"))

@@ -357,6 +357,13 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
           <StatusLine status={bal ? (balOk ? "good" : "critical") : "none"}>
             <b>Integritas data:</b> {bal?.summary ?? "belum diuji"}
           </StatusLine>
+          {!!bal?.data.derived_journal_count && (
+            <StatusLine status="warning">
+              <b>No Jurnal bentukan sistem:</b> {formatInt(bal.data.derived_journal_count)} dari{" "}
+              {formatInt(bal.data.journal_count)} nomor jurnal (AUTO-…) tidak berasal dari klien. Keseimbangan per jurnal
+              bergantung pada aturan pengelompokan yang dikonfirmasi.
+            </StatusLine>
+          )}
           <StatusLine status={rf ? (rfOk ? "good" : "critical") : "none"}>
             <b>Rollforward:</b> {rf?.summary ?? "belum diuji — unggah TB lalu jalankan ulang"}
           </StatusLine>

@@ -13,6 +13,11 @@ from decimal import Decimal
 
 import polars as pl
 
+# Native Excel dates as produced by mapping.reader
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$")
+AUTO_PREFIX = "AUTO-"  # journal numbers derived by the journal_key transform
+MERGED_PREFIX = AUTO_PREFIX + "M"  # ... merged by method group_match
+_CENT = Decimal("0.01")
 _CURRENCY_PREFIX = re.compile(r"^(rp\.?|idr)\s*", re.IGNORECASE)
 
 
@@ -93,7 +98,8 @@ def _date_fn(spec: dict) -> Callable[[str | None], str | None]:
         try:
             return datetime.strptime(v, fmt).date().isoformat()
         except ValueError:
-            return v
+            # column mixing text dates with native Excel dates (already ISO)
+            return v[:10] if ISO_DATE.match(v) else v
 
     return fn
 
@@ -165,6 +171,104 @@ def _dc_column(df: pl.DataFrame, spec: dict, want: str) -> list[str | None]:
     return out
 
 
+def _net(debit: str | None, credit: str | None, sep: tuple[str, str]) -> Decimal:
+    """debit - credit; blank or unparseable (reported by the validator) counts as 0."""
+    dr = _parse_number(debit, *sep) if debit else None
+    cr = _parse_number(credit, *sep) if credit else None
+    return (dr or Decimal(0)) - (cr or Decimal(0))
+
+
+def _match_groups(nets: dict[tuple, Decimal]) -> dict[tuple, tuple]:
+    """Merge unbalanced groups of one date whose debit and credit sides were worded differently.
+
+    nets: {(date, ...): debit - credit}. Returns {group key: ("M", date, amount | None)}.
+    Per date:
+    1. two groups with exactly opposite nets, when no other group has that amount;
+    2. all remaining groups together, if they sum to zero (compound entry, e.g. payroll),
+       or if they do once the single group causing the difference is left out.
+    Groups that fit neither stay as they are (reported as unbalanced).
+    """
+    by_date: dict = {}
+    for key, net in nets.items():
+        if key[0] is not None and round(net, 2):
+            by_date.setdefault(key[0], []).append((key, round(net, 2)))
+    merged: dict[tuple, tuple] = {}
+    for day, items in by_date.items():
+        amounts = [n for _, n in items]
+        single = {n: k for k, n in items if amounts.count(n) == 1}
+        merged.update({k: ("M", day, abs(n)) for n, k in single.items() if -n in single})
+        rest = [(k, n) for k, n in items if k not in merged]
+        total = sum(n for _, n in rest)
+        if abs(total) > _CENT:
+            culprit = [k for k, n in rest if abs(n - total) <= _CENT]
+            if len(culprit) != 1:
+                continue
+            rest = [(k, n) for k, n in rest if k != culprit[0]]
+        if len(rest) > 1:
+            merged.update({k: ("M", day, None) for k, _ in rest})
+    return merged
+
+
+def _journal_key(df: pl.DataFrame, source_column: str | None, spec: dict) -> list[str]:
+    """Journal numbers for lines without one: "AUTO-00001", ... by first appearance
+    ("AUTO-M00001" for journals merged by method group_match).
+
+    Lines with a value in source_column (if given) keep it.
+    """
+
+    def column(name: str | None) -> list[str | None]:
+        if not name or name not in df.columns:
+            raise ValueError(f"journal_key: column {name!r} not found in data")
+        return [_clean(v) for v in df[name].to_list()]
+
+    source = column(source_column) if source_column else [None] * df.height
+    to_iso = _date_fn({"format": spec.get("date_format")})
+    dates = [to_iso(v) for v in column(spec.get("date"))]
+    method = spec.get("method")
+    keys: list = []
+    if method in ("group", "group_match"):
+        names = spec.get("columns")
+        if not isinstance(names, list) or not names:
+            raise ValueError("journal_key: method 'group' needs columns")
+        values = [[" ".join(v.split()).casefold() if v else "" for v in column(c)] for c in names]
+        keys = list(zip(dates, *values, strict=True))
+        if method == "group_match":
+            sep = _separators(spec)
+            nets: dict[tuple, Decimal] = {}
+            amounts = zip(column(spec.get("debit")), column(spec.get("credit")), strict=True)
+            for src, key, (dr, cr) in zip(source, keys, amounts, strict=True):
+                if src is None:
+                    nets[key] = nets.get(key, Decimal(0)) + _net(dr, cr, sep)
+            merged = _match_groups(nets)
+            keys = [merged.get(k, k) for k in keys]
+    elif method == "balance_run":
+        sep = _separators(spec)
+        run, net, last = 0, Decimal(0), None
+        amounts = zip(column(spec.get("debit")), column(spec.get("credit")), strict=True)
+        for src, day, (dr, cr) in zip(source, dates, amounts, strict=True):
+            # a journal never spans two dates nor an already numbered line
+            if src is not None or day != last:
+                run, net = run + 1, Decimal(0)
+            last = day
+            keys.append(run)
+            if src is not None:
+                run += 1
+                continue
+            net += _net(dr, cr, sep)
+            if abs(net) < Decimal("0.005"):
+                run, net = run + 1, Decimal(0)
+    else:
+        raise ValueError(f"journal_key: unknown method {method!r}")
+    ids: dict = {}
+    out: list[str] = []
+    for src, k in zip(source, keys, strict=True):
+        if src is None:
+            prefix = MERGED_PREFIX if isinstance(k, tuple) and k[0] == "M" else AUTO_PREFIX
+            src = f"{prefix}{ids.setdefault(k, len(ids) + 1):05d}"
+        out.append(src)
+    return out
+
+
 _SIMPLE_KINDS = {"rename", "number", "date", "map"}
 _DC_KINDS = {"debit_credit_amount": "amount", "debit_credit_direction": "direction"}
 
@@ -182,7 +286,19 @@ def transform(df: pl.DataFrame, rules: list[dict]) -> pl.DataFrame:
          "decimal": ",", "thousands": "."}                   -> abs amount of the non-zero side
         {"kind": "debit_credit_direction", "debit": "<col>", "credit": "<col>",
          "decimal": ",", "thousands": ".", "debit_value": "D", "credit_value": "K"}
-    For debit_credit_* kinds source_column may be None.
+        {"kind": "journal_key", "method": "group", "columns": ["Keterangan"],
+         "date": "Tanggal", "date_format": "%d/%m/%Y"}
+            no journal number in the file: same date + same columns -> one "AUTO-nnnnn"
+        {"kind": "journal_key", "method": "group_match", "columns", "date", "date_format" as
+         above, "debit": "<col>", "credit": "<col>", "decimal": ",", "thousands": "."}
+            like group, then unbalanced groups of one date that offset each other are merged
+            into "AUTO-Mnnnnn" (see _match_groups)
+        {"kind": "journal_key", "method": "balance_run", "date": ..., "date_format": ...,
+         "debit": "<col>", "credit": "<col>", "decimal": ",", "thousands": "."}
+            consecutive lines of one date until debit = credit
+    For debit_credit_* and journal_key kinds source_column may be None; journal_key keeps
+    the non-blank values of source_column when given.
+    Date transforms accept ISO values (native Excel dates) next to the declared format.
 
     Output: a NEW DataFrame with exactly one Utf8 column per rule (named
     target_field, in rules order). Values that cannot be parsed are passed
@@ -206,6 +322,8 @@ def transform(df: pl.DataFrame, rules: list[dict]) -> pl.DataFrame:
         kind = spec.get("kind")
         if kind in _DC_KINDS:
             values = _dc_column(df, spec, _DC_KINDS[kind])
+        elif kind == "journal_key":
+            values = _journal_key(df, rule.get("source_column"), spec)
         elif kind in _SIMPLE_KINDS:
             source = rule.get("source_column")
             if not source or source not in df.columns:

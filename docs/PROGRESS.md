@@ -1,6 +1,14 @@
 # Progress
 
 ## Current
+**Done (2026-12-03, branch `feat/je-testing`) — client files read as received + GL without No Jurnal:**
+- `mapping/layout.py`: detects sheet, header row, non-data rows; correctable in the UI ("Susunan file"), migration 0005, logged
+- `journal_key` transform + `journal_options`: auditor picks how journals are formed; `AUTO-…` numbers flagged in validation, dashboard, KKP
+- Detector: mixed text/Excel dates, number format inferred from all rows, GL/TB synonyms, one date column for both dates; only successful mapping profiles are reused
+- Verified: lint, tests, API+worker integration, smoke on an isolated stack, real 30k-line client GL without manual edits (87 opening-balance rows excluded, `group` leaves 142 unbalanced journals, `group_match` 2: one bond entry booked on two dates)
+
+**Next (layout):** get sample files for two-row headers, per-account-heading ledgers, multi-sheet data, `.xls`; editing without JSON for transforms.
+
 **Done (2026-11-30, branch `feat/je-testing`) — Phase 1 Journal Entry testing:**
 - Templates `general-ledger` v1 + `trial-balance` v1; engagements (client, period, materiality, K1–K10 params)
 - Tests `je_balance`, `je_risk_screening` (K1–K10), `tb_rollforward` (aux dataset `tb`, hash-pinned per run)
@@ -37,6 +45,7 @@
 - Expected data scale (rows/file) still unknown — validation of 100k rows takes ~1s
 
 ## History (last 3 sessions)
+- 2026-12-03: file layout detection, derived journal numbers
 - 2026-11-30: Phase 2 working paper (JE-4/5/6, memo, sign-off)
 - 2026-11-30: JE testing (GL/TB, engagements, K1–K10, rollforward, KKP export, Indonesian dashboard)
 - 2026-11-30: foundation → engine/api/worker/web in parallel → integration, smoke E2E, integrity fixes
