@@ -1,4 +1,4 @@
-"""Risk-based journal-entry screening K1–K10 (SA 240 management override). Pure function.
+"""Risk-based journal-entry screening K1–K11 (SA 240 management override). Pure function.
 
 KKP Uji Jurnal JE-3. Criteria are evaluated per GL line, a journal hits a criterion when any
 of its lines does. ``screen_lines`` is reused by the KKP Excel export (Data_GL flag columns).
@@ -11,6 +11,13 @@ from datetime import date
 import polars as pl
 
 from audit_engine._types import Finding, Severity
+from audit_engine.tests._contra import DEFAULTS as CONTRA_DEFAULTS
+from audit_engine.tests._contra import (
+    journal_pairs,
+    k11_refs,
+    pair_stats,
+    untestable_reason,
+)
 from audit_engine.tests._util import with_ref
 from audit_engine.tests.registry import register
 
@@ -27,6 +34,7 @@ CRITERIA: list[tuple[str, str]] = [
     ("K8", "Jurnal dibuat dan disetujui oleh orang yang sama"),
     ("K9", "Jurnal bernilai ≥ materialitas pelaksanaan"),
     ("K10", "Kombinasi akun tidak lazim"),
+    ("K11", "Lawan akun anomali (jarang / aturan baku)"),
 ]
 CODES = [c for c, _ in CRITERIA]
 
@@ -40,6 +48,8 @@ DEFAULTS: dict = {
     "performance_materiality": None,  # K9 disabled when missing
     "manual_values": ["manual"],
     "account_pairs": [],  # K10: [{"debit_prefix": "12", "credit_prefix": "6", "label": "..."}]
+    # K11; off by default so that KKP exports of runs older than K11 keep the same flags
+    **CONTRA_DEFAULTS,
     "priority_min_criteria": 2,
 }
 
@@ -68,8 +78,43 @@ def _lower(col: str) -> pl.Expr:
     return pl.col(col).cast(pl.Utf8).fill_null("").str.strip_chars().str.to_lowercase()
 
 
-def used_criteria(p: dict, roles: dict) -> dict[str, bool]:
-    return {
+# Criteria that need an optional GL column, as (role, column name shown to the auditor).
+_NEEDS = {
+    "K1": [("source", "Sumber (Manual/Otomatis)")],
+    "K3": [("created_by", "User Pembuat")],
+    "K8": [("created_by", "User Pembuat"), ("approved_by", "User Penyetuju")],
+}
+
+
+def _k11_on(p: dict) -> bool:
+    return bool(p["contra_max_journals"] or p["account_categories"])
+
+
+def untestable_criteria(df: pl.DataFrame, p: dict, roles: dict) -> dict[str, str]:
+    """{criterion: reason} where a needed column has no value at all in the data, or (K11)
+    no account has enough history.
+
+    A zero count there would read as "tested, nothing found".
+    """
+    out = {}
+    for code, needs in _NEEDS.items():
+        empty = [
+            label
+            for role, label in needs
+            if role in roles and df.select(_blank(roles[role]).all()).item()
+        ]
+        if empty:
+            out[code] = f"kolom {' dan '.join(empty)} kosong di data GL"
+    if _k11_on(p):
+        stats = pair_stats(journal_pairs(df, roles), df, roles, p)
+        if reason := untestable_reason(stats, p):
+            out["K11"] = reason
+    return out
+
+
+def used_criteria(df: pl.DataFrame, p: dict, roles: dict) -> dict[str, bool]:
+    untestable = untestable_criteria(df, p, roles)
+    by_params = {
         "K1": bool(p["revenue_prefixes"]),
         "K2": bool(p["window_start"] and p["window_end"]),
         "K3": bool(p["unusual_users"]) and "created_by" in roles,
@@ -80,14 +125,16 @@ def used_criteria(p: dict, roles: dict) -> dict[str, bool]:
         "K8": "created_by" in roles and "approved_by" in roles,
         "K9": p["performance_materiality"] is not None,
         "K10": bool(p["account_pairs"]),
+        "K11": _k11_on(p),
     }
+    return {code: on and code not in untestable for code, on in by_params.items()}
 
 
 def screen_lines(df: pl.DataFrame, roles: dict, params: dict) -> pl.DataFrame:
-    """Return a copy of ``df`` with ``__ref``, ``line_value`` and 0/1 columns K1..K10 +
+    """Return a copy of ``df`` with ``__ref``, ``line_value`` and 0/1 columns K1..K11 +
     ``criteria_count`` (per line). Unused criteria are all 0."""
     p = resolve_params(params)
-    used = used_criteria(p, roles)
+    used = used_criteria(df, p, roles)
     jid, d, acct, dr, cr = (roles[r] for r in REQUIRED_ROLES)
     work = with_ref(df).with_columns(
         (pl.col(dr).fill_null(0.0) + pl.col(cr).fill_null(0.0)).alias("line_value")
@@ -125,6 +172,11 @@ def screen_lines(df: pl.DataFrame, roles: dict, params: dict) -> pl.DataFrame:
             # flag the debit-side lines of matching journals (value = journal amount, as in KKP)
             k10 = k10 | (has_dr & has_cr & _starts(acct, [pair["debit_prefix"]]) & (pl.col(dr) > 0))
         exprs["K10"] = k10
+    if used["K11"]:
+        pairs = journal_pairs(df, roles)
+        refs = k11_refs(pairs, pair_stats(pairs, df, roles, p))
+        # debit-side lines of the anomalous pair, as for K10
+        exprs["K11"] = pl.col("__ref").is_in(refs.to_list())
 
     flags = [
         (exprs[c] if used[c] and c in exprs else pl.lit(False))
@@ -146,7 +198,8 @@ def je_risk_screening(df: pl.DataFrame, roles: dict, params: dict) -> list[Findi
     params: see DEFAULTS. Dates as ISO strings; prefixes as strings.
     """
     p = resolve_params(params)
-    used = used_criteria(p, roles)
+    used = used_criteria(df, p, roles)
+    untestable = untestable_criteria(df, p, roles)
     jid, d, acct, dr, cr = (roles[r] for r in REQUIRED_ROLES)
     lines = screen_lines(df, roles, p)
 
@@ -182,6 +235,7 @@ def je_risk_screening(df: pl.DataFrame, roles: dict, params: dict) -> list[Findi
                 "code": code,
                 "label": label,
                 "used": used[code],
+                "untestable": untestable.get(code),  # reason, None when the data allows it
                 "journal_count": int(journals[code].sum()),
                 "line_value": round(float(lines.filter(pl.col(code) == 1)["line_value"].sum()), 2),
             }

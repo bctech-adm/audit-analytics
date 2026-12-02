@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountsOf,
+  contraOf,
   filterJournals,
+  formatCategories,
   formatDay,
   formatMonth,
   formatPairs,
@@ -9,10 +12,11 @@ import {
   latestDataset,
   latestGlRun,
   niceMax,
+  parseCategories,
   parseList,
   parsePairs,
 } from "./je";
-import type { EngagementRun, EngagementUpload, JournalHit } from "./types";
+import type { ContraPair, EngagementRun, EngagementUpload, JournalHit } from "./types";
 
 describe("money formatting", () => {
   it("formats full rupiah with Indonesian grouping", () => {
@@ -92,5 +96,25 @@ describe("niceMax", () => {
     expect(niceMax(2_862_300_000)).toBe(3_000_000_000);
     expect(niceMax(7)).toBe(8);
     expect(niceMax(0)).toBe(1);
+  });
+});
+
+describe("contra accounts", () => {
+  it("parses and formats account categories", () => {
+    const c = parseCategories("Kas: 1101, 1102\n\nAset tetap: 15\nkas: 1103");
+    expect(c).toEqual({ kas: ["1101", "1102", "1103"], aset_tetap: ["15"] });
+    expect(parseCategories(formatCategories(c))).toEqual(c);
+    expect(() => parseCategories("laba: 3")).toThrow();
+    expect(() => parseCategories("kas")).toThrow();
+  });
+
+  it("lists the counterparts of an account per side, largest first", () => {
+    const p = (debit_account: string, credit_account: string, amount: number) =>
+      ({ debit_account, credit_account, amount, debit_name: null, credit_name: null }) as ContraPair;
+    const pairs = [p("1101", "4101", 1), p("1201", "4101", 5), p("4101", "1101", 2)];
+    expect(accountsOf(pairs).map((a) => a.account)).toEqual(["1101", "1201", "4101"]);
+    const s = contraOf(pairs, "4101");
+    expect(s.debit.map((x) => x.credit_account)).toEqual(["1101"]);
+    expect(s.credit.map((x) => x.debit_account)).toEqual(["1201", "1101"]);
   });
 });

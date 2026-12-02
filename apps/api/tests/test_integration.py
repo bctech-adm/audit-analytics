@@ -389,6 +389,9 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert client.post("/engagements", headers=H, json={"client_name": "x",
         "period_start": "2026-01-01", "period_end": "2026-12-31",
         "screening_params": {"bogus": 1}}).status_code == 400  # fmt: skip
+    r = client.patch(f"/engagements/{eid}", headers=H,
+                     json={"screening_params": {"account_categories": {"laba": ["3"]}}})  # fmt: skip
+    assert r.status_code == 400
 
     tb = _ingest_with_suggestions(
         client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
@@ -398,14 +401,24 @@ def test_je_engagement_flow_and_kkp_export(client):
     )
     assert gl["row_count"] == 26 and tb["row_count"] == 16
 
+    bad = {"params": {"contra_accounts": {"account_categories": {"kas": "1101"}}}}
+    r = client.post(f"/uploads/{gl['upload_id']}/audit", headers=H, json=bad)
+    assert r.status_code == 400
     r = client.post(f"/uploads/{gl['upload_id']}/audit", headers=H, json={})
     assert r.status_code == 202, r.text
     run_id = r.json()["run_id"]
     run = sql("SELECT * FROM audit_runs WHERE id = %s", (run_id,))[0]
-    assert run["test_codes"] == ["je_balance", "je_risk_screening", "tb_rollforward"]
+    assert run["test_codes"] == [
+        "je_balance",
+        "je_risk_screening",
+        "tb_rollforward",
+        "contra_accounts",
+    ]
     assert run["datasets"]["tb"]["upload_id"] == tb["upload_id"]
     assert run["datasets"]["tb"]["dataset_sha256"] == tb["dataset_sha256"]
     p = run["params"]["je_risk_screening"]
+    contra = run["params"]["contra_accounts"]
+    assert contra["contra_max_journals"] == p["contra_max_journals"] == 3
     assert p["performance_materiality"] == 1_500_000_000 and p["unusual_users"] == [
         "dir01",
         "itadmin",
@@ -447,6 +460,7 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert ov["latest_run"]["id"] == run_id
     assert ov["summaries"]["je_risk_screening"]["data"]["flagged_journals"] == 7
     assert ov["summaries"]["tb_rollforward"]["data"]["exception_count"] == 0
+    assert ov["summaries"]["contra_accounts"]["data"]["pair_count"] == 11
     assert {u["template_code"] for u in ov["uploads"]} == {"general-ledger", "trial-balance"}
 
     x = client.get(f"/runs/{run_id}/kkp.xlsx", headers=H)

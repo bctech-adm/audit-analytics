@@ -1,11 +1,20 @@
 # Progress
 
 ## Current
+**Done (2026-12-03, branch `feat/je-testing`) — contra-account anomalies (K11):**
+- `tests/_contra.py` + test `contra_accounts` + criterion K11; KKP sheet JE-3B; dashboard section with anomaly list and account explorer; params editor (limits, account categories)
+- Web proxy now forwards PATCH (saving engagement params from the browser always returned 405 before)
+- Verified: lint, unit tests, API+worker integration; `scripts/smoke.py` OK against api+worker run from source (throwaway Postgres+Redis); 50k-line GL with 2 planted pairs: exactly those 2 flagged (K11, JE-3B, Data_GL); dashboard and params save checked in Chrome. `make smoke` with Docker images: not completed (slow image build)
+- KKP export of a 50k-line GL takes ~50 s (not profiled; one cell write per column per line)
+- **Next:** run on the real PT AHB GL and tune the 3 journals / 5% limits (never calibrated on real data); fill the account categories per client
+
 **Done (2026-12-03, branch `feat/je-testing`) — client files read as received + GL without No Jurnal:**
 - `mapping/layout.py`: detects sheet, header row, non-data rows; correctable in the UI ("Susunan file"), migration 0005, logged
 - `journal_key` transform + `journal_options`: auditor picks how journals are formed; `AUTO-…` numbers flagged in validation, dashboard, KKP
 - Detector: mixed text/Excel dates, number format inferred from all rows, GL/TB synonyms, one date column for both dates; only successful mapping profiles are reused
 - Verified: lint, tests, API+worker integration, smoke on an isolated stack, real 30k-line client GL without manual edits (87 opening-balance rows excluded, `group` leaves 142 unbalanced journals, `group_match` 2: one bond entry booked on two dates)
+
+- Criteria without data shown as "tidak dapat diuji"; irrelevant tests disabled; missing TB stated as limitation (client gave GL only)
 
 **Next (layout):** get sample files for two-row headers, per-account-heading ledgers, multi-sheet data, `.xls`; editing without JSON for transforms.
 

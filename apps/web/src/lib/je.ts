@@ -1,5 +1,5 @@
 // Pure helpers for the journal-entry testing dashboard.
-import type { AccountPair, EngagementRun, EngagementUpload, JournalHit } from "./types";
+import type { AccountPair, ContraPair, EngagementRun, EngagementUpload, JournalHit } from "./types";
 
 const ID_INT = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
 const ID_1 = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
@@ -68,6 +68,58 @@ export function parsePairs(text: string): AccountPair[] {
 
 export function formatPairs(pairs: AccountPair[] | undefined): string {
   return (pairs ?? []).map((p) => `${p.debit_prefix} > ${p.credit_prefix} ${p.label ?? ""}`.trim()).join("\n");
+}
+
+/** Same keys as CATEGORIES in audit_engine/tests/_contra.py (the API rejects others). */
+export const ACCOUNT_CATEGORIES = [
+  "kas",
+  "piutang",
+  "persediaan",
+  "aset_tetap",
+  "utang_usaha",
+  "ekuitas",
+  "pendapatan",
+  "beban",
+];
+
+/** One category per line: "kas: 1101, 1102". Repeated categories are merged. */
+export function parseCategories(text: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const [name, ...rest] = line.split(":");
+    const cat = name.trim().toLowerCase().replace(/\s+/g, "_");
+    const prefixes = parseList(rest.join(":"));
+    if (!ACCOUNT_CATEGORIES.includes(cat) || !prefixes.length)
+      throw new Error(`Kategori akun tidak valid: "${line.trim()}" (contoh: kas: 1101, 1102)`);
+    out[cat] = [...(out[cat] ?? []), ...prefixes];
+  }
+  return out;
+}
+
+export function formatCategories(cats: Record<string, string[]> | undefined): string {
+  return ACCOUNT_CATEGORIES.filter((c) => cats?.[c]?.length)
+    .map((c) => `${c}: ${cats![c].join(", ")}`)
+    .join("\n");
+}
+
+/** Every account that appears in a pair, sorted by account number. */
+export function accountsOf(pairs: ContraPair[]): { account: string; name: string | null }[] {
+  const m = new Map<string, string | null>();
+  for (const p of pairs) {
+    m.set(p.debit_account, p.debit_name);
+    m.set(p.credit_account, p.credit_name);
+  }
+  return [...m].map(([account, name]) => ({ account, name })).sort((a, b) => (a.account < b.account ? -1 : 1));
+}
+
+/** Counterparts of one account, largest amount first: debit = the account is on the debit side. */
+export function contraOf(pairs: ContraPair[], account: string): { debit: ContraPair[]; credit: ContraPair[] } {
+  const byAmount = (a: ContraPair, b: ContraPair) => b.amount - a.amount;
+  return {
+    debit: pairs.filter((p) => p.debit_account === account).sort(byAmount),
+    credit: pairs.filter((p) => p.credit_account === account).sort(byAmount),
+  };
 }
 
 /** Journals hitting a criterion (all when code is null), keeping the server order. */

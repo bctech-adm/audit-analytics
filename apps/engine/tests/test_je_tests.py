@@ -186,7 +186,17 @@ def test_kkp_workbook_matches_sample_layout():
         provenance={"run_id": "r1", "dataset_sha256": "abc"},
     )
     wb = load_workbook(io.BytesIO(xlsx))
-    assert wb.sheetnames == ["JE-0", "JE-2", "JE-3", "JE-4", "JE-5", "JE-6", "Data_GL", "Legenda"]
+    assert wb.sheetnames == [
+        "JE-0",
+        "JE-2",
+        "JE-3",
+        "JE-3B",
+        "JE-4",
+        "JE-5",
+        "JE-6",
+        "Data_GL",
+        "Legenda",
+    ]
     assert wb["JE-0"]["B24"].value == 13
     assert (wb["JE-0"]["B27"].value, wb["JE-0"]["B28"].value) == (7, 6)
     assert wb["JE-2"]["B4"].value == 5_998_042_000
@@ -198,7 +208,7 @@ def test_kkp_workbook_matches_sample_layout():
     }  # fmt: skip
     data_gl = wb["Data_GL"]
     assert (
-        data_gl.max_row == 27 and data_gl["W19"].value == 5
+        data_gl.max_row == 27 and data_gl["X19"].value == 5
     )  # SJ-0988 revenue line: K1,K2,K3,K8,K9
 
 
@@ -264,3 +274,54 @@ def test_kkp_workbook_fills_workpaper_entries():
     )
     assert wb["JE-5"]["B4"].value == 4.85e9 and wb["JE-5"]["B12"].value == "TS-01"
     assert wb["JE-6"]["D9"].value == "Pisah batas" and wb["JE-6"]["F9"].value == 1.75e9
+
+
+def test_criteria_without_data_are_untestable_not_zero():
+    blank = gl().with_columns(
+        pl.lit(None, pl.Utf8).alias("source"), pl.lit("  ").alias("created_by")
+    )
+    s = je_risk_screening(blank, GL_ROLES, KKP_PARAMS)[0].data
+    by = {c["code"]: c for c in s["criteria"]}
+    assert {c for c in by if by[c]["untestable"]} == {"K1", "K3", "K8"}
+    assert not any(by[c]["used"] for c in ("K1", "K3", "K8"))
+    assert by["K8"]["untestable"] == "kolom User Pembuat kosong di data GL"
+    assert by["K4"]["journal_count"] == 3  # others unaffected
+    lines = screen_lines(blank, GL_ROLES, KKP_PARAMS)
+    assert lines.select(pl.sum_horizontal("K1", "K3", "K8").sum()).item() == 0
+
+    full = je_risk_screening(gl(), GL_ROLES, KKP_PARAMS)[0].data
+    assert all(c["untestable"] is None for c in full["criteria"])
+
+
+def test_kkp_shows_untestable_criteria_and_missing_tb():
+    import io
+    from dataclasses import asdict
+
+    from openpyxl import load_workbook
+
+    from audit_engine.reports.kkp_je import build_kkp_je
+
+    blank = gl().with_columns(pl.lit(None, pl.Utf8).alias("source"))
+    res = run_audit(
+        blank, GL_ROLES, ["je_balance", "je_risk_screening"], {"je_risk_screening": KKP_PARAMS}
+    )
+    xlsx = build_kkp_je(
+        engagement={
+            "client_name": "X",
+            "period_start": "2026-01-01",
+            "period_end": "2026-12-31",
+            "balance_date": "2026-12-31",
+        },
+        gl=blank,
+        gl_roles=GL_ROLES,
+        findings={
+            tr.test_code: [{**asdict(f), "severity": f.severity.value} for f in tr.findings]
+            for tr in res.results
+        },
+        screening_params=KKP_PARAMS,
+        provenance={},
+    )
+    wb = load_workbook(io.BytesIO(xlsx))
+    k1 = [wb["JE-3"].cell(18, c).value for c in (1, 3, 4, 5)]
+    assert k1 == ["K1", "Tidak", "Tidak dapat diuji", None]
+    assert "TB belum tersedia" in wb["JE-2"]["B13"].value

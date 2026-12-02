@@ -8,11 +8,13 @@ import { Badge, ErrorBox, Hash } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { canConfirmMapping, canRunAudit, formatCell, formatDate } from "@/lib/format";
 import { applyRule, buildRules, initialRows, type MappingRow } from "@/lib/mapping";
+import { irrelevantReason } from "@/lib/relevance";
 import type {
   AuditEnqueued,
   JournalOption,
   LayoutChange,
   MappingResult,
+  Overview,
   RunSummary,
   Template,
   TestInfo,
@@ -25,16 +27,19 @@ interface UploadData {
   template: Template;
   tests: TestInfo[];
   runs: RunSummary[];
+  hasTb: boolean;
 }
 
 async function fetchUploadData(id: string): Promise<UploadData> {
   const upload = await api<Upload>(`/uploads/${id}`);
-  const [template, tests, runs] = await Promise.all([
+  const [template, tests, runs, overview] = await Promise.all([
     api<Template>(`/templates/${upload.template_id}`),
     api<TestInfo[]>("/tests"),
     api<RunSummary[]>(`/runs?upload_id=${encodeURIComponent(id)}`),
+    upload.engagement_id ? api<Overview>(`/engagements/${upload.engagement_id}/overview`) : null,
   ]);
-  return { upload, template, tests, runs };
+  const hasTb = !!overview?.uploads.some((u) => u.template_code === "trial-balance" && u.dataset_sha256);
+  return { upload, template, tests, runs, hasTb };
 }
 
 export default function UploadDetailPage() {
@@ -45,6 +50,7 @@ export default function UploadDetailPage() {
   const [template, setTemplate] = useState<Template | null>(null);
   const [tests, setTests] = useState<TestInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [hasTb, setHasTb] = useState(false);
   const [rows, setRows] = useState<MappingRow[]>([]);
   const [confirmedBy, setConfirmedBy] = useState("");
   const [validation, setValidation] = useState<ValidationSummary | null>(null);
@@ -58,6 +64,7 @@ export default function UploadDetailPage() {
     setTemplate(d.template);
     setTests(d.tests);
     setRuns(d.runs);
+    setHasTb(d.hasTb);
     setValidation(d.upload.validation);
     if (initForms) {
       setRows(initialRows(d.template.fields, d.upload));
@@ -295,12 +302,15 @@ export default function UploadDetailPage() {
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {tests.map((t) => {
               const missing = t.required_roles.filter((role) => !(role in template.roles));
+              const reason = missing.length
+                ? `template tidak punya role: ${missing.join(", ")}`
+                : irrelevantReason(t.code, template.code, upload, hasTb);
               return (
-                <label key={t.code} className={`flex items-start gap-2 text-sm ${missing.length ? "opacity-50" : ""}`}>
+                <label key={t.code} className={`flex items-start gap-2 text-sm ${reason ? "opacity-50" : ""}`}>
                   <input
                     type="checkbox"
                     className="mt-1"
-                    disabled={missing.length > 0}
+                    disabled={reason !== null}
                     checked={selectedTests.includes(t.code)}
                     onChange={(e) =>
                       setSelectedTests((prev) =>
@@ -311,9 +321,7 @@ export default function UploadDetailPage() {
                   <span>
                     <span className="font-medium">{t.code}</span>
                     <span className="block text-xs text-black/60 dark:text-white/60">
-                      {missing.length
-                        ? `template tidak punya role: ${missing.join(", ")}`
-                        : `role: ${t.required_roles.join(", ") || "-"}`}
+                      {reason ?? `role: ${t.required_roles.join(", ") || "-"}`}
                     </span>
                   </span>
                 </label>

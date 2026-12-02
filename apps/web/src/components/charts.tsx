@@ -79,7 +79,7 @@ export function MonthlyColumns({ data }: { data: MonthPoint[] }) {
   );
 }
 
-/** K1–K10 journal counts as horizontal bars; click a row to filter the journal list. */
+/** K1–K11 journal counts as horizontal bars; click a row to filter the journal list. */
 export function CriteriaBars({
   criteria,
   selected,
@@ -101,7 +101,7 @@ export function CriteriaBars({
               type="button"
               disabled={!c.used}
               onClick={() => onSelect(on ? null : c.code)}
-              title={c.used ? `${c.code}: ${c.journal_count} jurnal, nilai baris ${formatRp(c.line_value)}` : `${c.code} tidak dipakai (parameter belum diisi)`}
+              title={c.used ? `${c.code}: ${c.journal_count} jurnal, nilai baris ${formatRp(c.line_value)}` : c.untestable ? `${c.code} tidak dapat diuji: ${c.untestable}` : `${c.code} tidak dipakai (parameter belum diisi)`}
               className={`grid w-full grid-cols-[2.5rem_minmax(0,14rem)_1fr] items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm ${
                 on ? "bg-blue-50 dark:bg-blue-950" : "hover:bg-black/5 dark:hover:bg-white/10"
               } disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent`}
@@ -120,7 +120,9 @@ export function CriteriaBars({
                     </span>
                   </>
                 ) : (
-                  <span className="muted text-xs italic">tidak dipakai</span>
+                  <span className="muted text-xs italic">
+                    {c.untestable ? `tidak dapat diuji – ${c.untestable}` : "tidak dipakai (parameter belum diisi)"}
+                  </span>
                 )}
               </span>
             </button>

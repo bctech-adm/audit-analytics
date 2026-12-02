@@ -5,23 +5,29 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CriteriaBars, MonthlyColumns } from "@/components/charts";
+import { ContraAccounts } from "@/components/contra-accounts";
+import { GlLines } from "@/components/gl-lines";
 import { Badge, ErrorBox, Hash, StatTile, StatusLine } from "@/components/ui";
 import { api, errorText, patchJson, postJson } from "@/lib/api";
-import { formatCell, formatDate } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import {
+  ACCOUNT_CATEGORIES,
   filterJournals,
   formatDay,
   formatInt,
+  formatCategories,
   formatPairs,
   formatRp,
   formatRpShort,
   latestDataset,
   latestGlRun,
+  parseCategories,
   parseList,
   parsePairs,
 } from "@/lib/je";
 import type {
   AuditEnqueued,
+  ContraPair,
   Engagement,
   EngagementUpload,
   Finding,
@@ -160,7 +166,7 @@ export default function EngagementPage() {
       {!run ? (
         <section className="card text-sm">
           {gl
-            ? "Data GL siap. Klik “Jalankan uji jurnal” untuk menghitung integritas data, rollforward, dan penyaringan K1–K10."
+            ? "Data GL siap. Klik “Jalankan uji jurnal” untuk menghitung integritas data, rollforward, penyaringan K1–K11, dan lawan akun."
             : "Unggah data GL (dan TB untuk rollforward) untuk memulai uji jurnal."}
         </section>
       ) : (
@@ -292,6 +298,7 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
   const bal = ov.summaries.je_balance;
   const scr = ov.summaries.je_risk_screening;
   const rf = ov.summaries.tb_rollforward;
+  const contra = ov.summaries.contra_accounts;
   const [criterion, setCriterion] = useState<string | null>(null);
 
   const journals = useMemo(
@@ -306,6 +313,13 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
       findings
         .filter((f) => f.test_code === "tb_rollforward" && f.data.kind === "rollforward")
         .map((f) => f.data as unknown as RollforwardRow),
+    [findings],
+  );
+  const contraPairs = useMemo(
+    () =>
+      findings
+        .filter((f) => f.test_code === "contra_accounts" && f.data.kind === "contra_pair")
+        .map((f) => f.data as unknown as ContraPair),
     [findings],
   );
   const unbalanced = findings.filter((f) => f.test_code === "je_balance" && f.data.kind === "unbalanced_journal");
@@ -365,7 +379,7 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
             </StatusLine>
           )}
           <StatusLine status={rf ? (rfOk ? "good" : "critical") : "none"}>
-            <b>Rollforward:</b> {rf?.summary ?? "belum diuji — unggah TB lalu jalankan ulang"}
+            <b>Rollforward:</b> {rf?.summary ?? "tidak dapat diuji — TB belum tersedia, kelengkapan populasi GL belum terbukti. Unggah TB lalu jalankan ulang."}
           </StatusLine>
           {unbalanced.length > 0 && (
             <ul className="ml-6 list-disc text-sm">
@@ -384,7 +398,7 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
       {scr && (
         <section className="card space-y-4">
           <div>
-            <h2 className="h2 mb-1">Penyaringan risiko K1–K10 (JE-3)</h2>
+            <h2 className="h2 mb-1">Penyaringan risiko K1–K11 (JE-3)</h2>
             <p className="muted text-xs">
               Klik kriteria untuk menyaring daftar jurnal. Angka = jumlah jurnal · nilai baris terkena.
             </p>
@@ -399,6 +413,8 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
           />
         </section>
       )}
+
+      {contra && <ContraAccounts summary={contra} pairs={contraPairs} glUploadId={glUploadId} />}
 
       {rf && <RollforwardTable rows={rollforward} total={rf.data} />}
     </>
@@ -523,46 +539,6 @@ function JournalTable({
   );
 }
 
-function GlLines({ rows }: { rows: RowsResponse["rows"] }) {
-  const cols = ["account_no", "account_name", "debit", "credit", "transaction_date", "posting_date", "description", "source"];
-  const labels: Record<string, string> = {
-    account_no: "Akun",
-    account_name: "Nama akun",
-    debit: "Debit",
-    credit: "Kredit",
-    transaction_date: "Tgl transaksi",
-    posting_date: "Tgl posting",
-    description: "Keterangan",
-    source: "Sumber",
-  };
-  return (
-    <table className="tbl">
-      <thead>
-        <tr>
-          <th>Baris</th>
-          {cols.map((c) => (
-            <th key={c} className={c === "debit" || c === "credit" ? "text-right" : ""}>
-              {labels[c]}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr key={r.row_index}>
-            <td className="mono">{r.row_index}</td>
-            {cols.map((c) => (
-              <td key={c} className={c === "debit" || c === "credit" ? "text-right tabular-nums" : ""}>
-                {c === "debit" || c === "credit" ? formatRp(r.data[c] as number) : formatCell(r.data[c])}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
 function RollforwardTable({ rows, total }: { rows: RollforwardRow[]; total: Overview["summaries"]["tb_rollforward"] extends infer T ? T extends { data: infer D } ? D : never : never }) {
   const [onlyDiff, setOnlyDiff] = useState(false);
   const isDiff = (r: RollforwardRow) => Math.abs(r.difference) >= 1 || !r.in_tb;
@@ -636,6 +612,9 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
       users: (p?.unusual_users ?? []).join(", "),
       round: String(p?.round_multiple ?? ""),
       pairs: formatPairs(p?.account_pairs),
+      contra_max: String(p?.contra_max_journals ?? ""),
+      contra_share: String(Number((100 * (p?.contra_max_share ?? 0.05)).toFixed(2))),
+      categories: formatCategories(p?.account_categories),
       prio: String(p?.priority_min_criteria ?? 2),
       om: engagement.overall_materiality === null ? "" : String(Number(engagement.overall_materiality)),
       pm: engagement.performance_materiality === null ? "" : String(Number(engagement.performance_materiality)),
@@ -658,6 +637,8 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
     setErr(null);
     setMsg(null);
     try {
+      const share = Number(f.contra_share.replace(",", ".")) / 100;
+      if (!(share > 0 && share <= 1)) throw new Error("Batas porsi lawan akun harus lebih dari 0 dan paling banyak 100%.");
       await patchJson(`/engagements/${engagement.id}`, {
         overall_materiality: num(f.om),
         performance_materiality: num(f.pm),
@@ -669,6 +650,9 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
           unusual_users: parseList(f.users),
           round_multiple: num(f.round),
           account_pairs: parsePairs(f.pairs),
+          contra_max_journals: num(f.contra_max),
+          contra_max_share: share,
+          account_categories: parseCategories(f.categories),
           priority_min_criteria: Number(f.prio) || 2,
         },
       });
@@ -721,6 +705,21 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
             <textarea className="input block min-h-20 w-full font-mono" value={f.pairs} onChange={set("pairs")} placeholder="12 > 6 Dr Piutang – Cr Beban" />
             <span className="muted block text-xs">
               Satu aturan per baris: awalan akun debit &gt; awalan akun kredit, lalu keterangan. Ditetapkan auditor (deterministik).
+            </span>
+          </label>
+          {field("Lawan akun jarang: maks. jurnal", "contra_max", "K11: pasangan akun muncul di ≤ jumlah jurnal ini. Kosong = tidak dipakai.")}
+          {field("Lawan akun jarang: maks. porsi (%)", "contra_share", "K11: dan ≤ persen ini dari jurnal masing-masing akun.")}
+          <label className="block space-y-1 md:col-span-2">
+            <span className="text-sm font-medium">Kategori akun untuk aturan baku lawan akun (K11)</span>
+            <textarea
+              className="input block min-h-32 w-full font-mono"
+              value={f.categories}
+              onChange={set("categories")}
+              placeholder={"kas: 1101, 1102\npiutang: 1201\npendapatan: 4\nbeban: 5, 6"}
+            />
+            <span className="muted block text-xs">
+              Satu kategori per baris, diikuti awalan akun: {ACCOUNT_CATEGORIES.join(", ")}. Awalan terpanjang menang. Kosong =
+              aturan baku tidak dipakai.
             </span>
           </label>
           {field("Ambang prioritas (jumlah kriteria)", "prio", "Jurnal dengan ≥ jumlah kriteria ini diuji 100%.", "number")}

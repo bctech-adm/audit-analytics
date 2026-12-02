@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+import { irrelevantReason } from "./relevance";
+import type { MappingProfile } from "./types";
+
+const mapped = (kind: string) => ({
+  mapping: {
+    id: "p",
+    confirmed_by: "x",
+    created_at: "",
+    rules: [{ source_column: null, target_field: "journal_no", transform: { kind } }],
+  } as MappingProfile,
+});
+
+describe("irrelevantReason", () => {
+  it("hides GL tests that cannot say anything", () => {
+    const gl = (code: string, kind = "journal_key", tb = false) =>
+      irrelevantReason(code, "general-ledger", mapped(kind), tb);
+    expect(gl("duplicates")).not.toBeNull();
+    expect(gl("gaps")).not.toBeNull();
+    expect(gl("gaps", "rename")).toBeNull();
+    expect(gl("tb_rollforward")).not.toBeNull();
+    expect(gl("tb_rollforward", "rename", true)).toBeNull();
+    expect(gl("je_balance")).toBeNull();
+  });
+
+  it("keeps duplicates and gaps for other templates", () => {
+    for (const code of ["duplicates", "gaps"])
+      expect(irrelevantReason(code, "bank-statement", mapped("rename"), false)).toBeNull();
+    expect(irrelevantReason("join_match", "bank-statement", mapped("rename"), false)).not.toBeNull();
+  });
+});

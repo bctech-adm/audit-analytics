@@ -44,3 +44,4 @@ async function proxy(req: NextRequest, ctx: Ctx): Promise<Response> {
 
 export const GET = proxy;
 export const POST = proxy;
+export const PATCH = proxy;

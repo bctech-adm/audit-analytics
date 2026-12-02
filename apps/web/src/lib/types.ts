@@ -245,6 +245,9 @@ export interface ScreeningParams {
   performance_materiality: number | null;
   manual_values: string[];
   account_pairs: AccountPair[];
+  contra_max_journals: number | null;
+  contra_max_share: number;
+  account_categories: Record<string, string[]>;
   priority_min_criteria: number;
 }
 
@@ -312,6 +315,7 @@ export interface CriterionResult {
   code: string;
   label: string;
   used: boolean;
+  untestable?: string | null; // reason; absent in older runs
   journal_count: number;
   line_value: number;
 }
@@ -337,6 +341,38 @@ export interface RollforwardSummary {
   difference: number;
 }
 
+export interface ContraSummary {
+  kind: "summary";
+  journal_count: number;
+  pair_count: number;
+  anomaly_count: number;
+  uncertain_pair_count: number;
+  unjudged_pair_count: number;
+  no_contra_journals: number;
+  derived_journal_count: number;
+  rarity_used: boolean;
+  rules_used: boolean;
+  rules_apply: boolean;
+  untestable: string | null;
+}
+
+export interface ContraPair {
+  kind: "contra_pair";
+  debit_account: string;
+  debit_name: string | null;
+  credit_account: string;
+  credit_name: string | null;
+  journal_count: number;
+  uncertain_count: number;
+  amount: number;
+  debit_share: number;
+  credit_share: number;
+  judgeable: boolean;
+  anomaly: boolean;
+  reasons: string[];
+  top_journals: { journal_no: string; posting_date: string; amount: number; certain: boolean; row_refs: number[] }[];
+}
+
 export interface SummaryFinding<T> {
   test_code: string;
   severity: Severity;
@@ -353,6 +389,7 @@ export interface Overview {
     je_balance?: SummaryFinding<BalanceSummary>;
     je_risk_screening?: SummaryFinding<ScreeningSummary>;
     tb_rollforward?: SummaryFinding<RollforwardSummary>;
+    contra_accounts?: SummaryFinding<ContraSummary>;
   };
 }
 

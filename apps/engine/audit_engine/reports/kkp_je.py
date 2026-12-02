@@ -2,7 +2,7 @@
 
 Layout follows docs/sample data/Contoh Isian KKP Uji Jurnal: JE-0 memo, JE-2 integrity +
 rollforward, JE-3 screening, JE-4/JE-5 attribute testing (auditor input), JE-6 findings
-register (auditor input), Data_GL with K1–K10 flags, Legenda. Analytics come from a finished
+register (auditor input), Data_GL with K1–K11 flags, Legenda. Analytics come from a finished
 audit run; yellow cells are for the auditor.
 """
 
@@ -113,6 +113,7 @@ def build_kkp_je(
     _je0(wb.active, engagement, bal, rf_sum, scr, provenance, memo, wp.get("signoff", []))
     _je2(wb.create_sheet("JE-2"), bal, findings)
     _je3(wb.create_sheet("JE-3"), scr, screening_params)
+    _je3b(wb.create_sheet("JE-3B"), findings.get("contra_accounts", []))
     _je4(
         wb.create_sheet("JE-4"),
         journals,
@@ -221,7 +222,7 @@ def _je2(ws, bal, findings) -> None:
         (f for f in findings.get("tb_rollforward", []) if f["data"].get("kind") == "summary"), None
     )
     _kv(ws, 13, "Kesimpulan rollforward",
-        rf_f["summary"] if rf_f else "Rollforward belum diuji (TB belum diunggah)")  # fmt: skip
+        rf_f["summary"] if rf_f else "Tidak dapat diuji: TB belum tersedia. Kelengkapan populasi GL belum terbukti.")  # fmt: skip
     for r in (12, 13):
         f = bal_f if r == 12 else rf_f
         if f and f["severity"] == "error":
@@ -258,7 +259,7 @@ def _je2(ws, bal, findings) -> None:
 def _je3(ws, scr, p) -> None:
     _title(ws, "JE-3 — Kriteria Risiko & Hasil Penyaringan",
            "Kriteria dikaitkan dengan penilaian risiko kecurangan klien (SA 240). Jumlah & nilai "
-           "dihitung otomatis dari flag K1–K10 per baris di Data_GL.")  # fmt: skip
+           "dihitung otomatis dari flag K1–K11 per baris di Data_GL.")  # fmt: skip
     _header(ws, 3, ["PARAMETER PENYARINGAN", "Nilai"])
     pairs = "; ".join(
         f"Dr {x['debit_prefix']}* – Cr {x['credit_prefix']}* ({x.get('label', '')})"
@@ -273,6 +274,7 @@ def _je3(ws, scr, p) -> None:
         ("Awalan no. akun estimasi (K7)", ", ".join(p.get("estimate_prefixes", []))),
         ("Materialitas pelaksanaan (Rp) (K9)", p.get("performance_materiality")),
         ("Kombinasi akun tidak lazim (K10)", pairs),
+        ("Lawan akun anomali (K11)", _k11_params(p)),
     ]
     for i, (k, v) in enumerate(params, 4):
         _kv(ws, i, k, v if v not in ("", None) else "— (kriteria tidak dipakai)",
@@ -289,10 +291,75 @@ def _je3(ws, scr, p) -> None:
         ws.cell(i, 1, c["code"])
         ws.cell(i, 2, c["label"])
         ws.cell(i, 3, "Ya" if c["used"] else "Tidak")
+        ws.cell(i, 6).fill = INPUT_FILL
+        if c.get("untestable"):  # no count: 0 would read as "tested, nothing found"
+            ws.cell(i, 4, "Tidak dapat diuji").font = ERR_FONT
+            ws.cell(i, 6, f"Tidak dapat diuji: {c['untestable']}")
+            continue
         ws.cell(i, 4, c["journal_count"])
         ws.cell(i, 5, c["line_value"]).number_format = MONEY
-        ws.cell(i, 6).fill = INPUT_FILL
+        if c["code"] == "K11" and c["used"]:
+            ws.cell(i, 6, "Cakupan dan keterbatasan uji: lihat JE-3B")
     _widths(ws, [44, 60, 10, 14, 24, 50])
+
+
+def _k11_params(p: dict) -> str:
+    parts = []
+    if p.get("contra_max_journals"):
+        parts.append(
+            f"Jarang: ≤{p['contra_max_journals']} jurnal dan "
+            f"≤{p.get('contra_max_share', 0.05):.1%} jurnal kedua akun"
+        )
+    if cats := p.get("account_categories"):
+        parts.append(
+            "Aturan baku, kategori: " + "; ".join(f"{k} {', '.join(v)}" for k, v in cats.items())
+        )
+    return ". ".join(parts)
+
+
+def _je3b(ws, findings: list[dict]) -> None:
+    _title(ws, "JE-3B — Lawan Akun Anomali",
+           "Pasangan akun debit–kredit yang jarang di GL klien atau tidak lazim menurut aturan "
+           "baku. Dihitung otomatis; penilaian diisi auditor.")  # fmt: skip
+    s = _summary(findings)
+    if not s:
+        _kv(ws, 4, "Kesimpulan", "Belum diuji pada run ini")
+        _widths(ws, [44, 60])
+        return
+    _kv(ws, 4, "Kesimpulan", next(f["summary"] for f in findings if f["data"] is s))
+    _kv(ws, 5, "Jumlah pasangan akun", s["pair_count"])
+    flagged = s["anomaly_count"]
+    if s["untestable"]:
+        flagged = "Tidak dapat diuji"
+    elif not (s["rarity_used"] or s["rules_used"]):
+        flagged = "Tidak dipakai"
+    _kv(ws, 6, "Pasangan anomali", flagged)
+    _kv(ws, 7, "Pasangan tanpa cukup riwayat untuk uji kejarangan", s["unjudged_pair_count"])
+    _kv(ws, 8, "Jurnal tanpa lawan akun (satu sisi)", s["no_contra_journals"])
+    rules = "Dipakai"
+    if not s["rules_used"]:
+        rules = "Tidak dipakai: kategori akun belum diisi"
+    elif not s["rules_apply"]:
+        rules = "Tidak dapat diuji: kategori akun tidak cocok dengan akun di GL"
+    _kv(ws, 9, "Aturan baku", rules)
+    _kv(ws, 10, "Catatan", "Tidak pasti = jurnal dengan beberapa akun di kedua sisi; nilai "
+        "dialokasikan proporsional. Aturan baku pada jurnal tidak pasti tidak memicu K11.")  # fmt: skip
+    if s["derived_journal_count"]:
+        _kv(ws, 11, "Catatan nomor jurnal", f"{s['derived_journal_count']} nomor jurnal (AUTO-…) "
+            "dibentuk sistem; pasangan akun bergantung pada aturan pengelompokan.")  # fmt: skip
+    _header(ws, 13, ["Akun Debit", "Nama Akun Debit", "Akun Kredit", "Nama Akun Kredit",
+                     "Jumlah Jurnal", "Jurnal Tidak Pasti", "Nilai (Rp)", "Alasan",
+                     "Jurnal (maks. 20 terbesar)", "Penilaian Auditor"])  # fmt: skip
+    rows = [d for d in _of_kind(findings, "contra_pair") if d["anomaly"]]
+    for r, d in enumerate(rows, 14):
+        vals = [d["debit_account"], d["debit_name"], d["credit_account"], d["credit_name"],
+                d["journal_count"], d["uncertain_count"], d["amount"], "; ".join(d["reasons"]),
+                ", ".join(j["journal_no"] for j in d["top_journals"])]  # fmt: skip
+        for k, v in enumerate(vals, 1):
+            ws.cell(r, k, v)
+        ws.cell(r, 7).number_format = MONEY
+        ws.cell(r, 10).fill = INPUT_FILL
+    _widths(ws, [44, 34, 14, 34, 14, 14, 20, 44, 50, 40])
 
 
 def _je4(ws, journals: list[dict], prio: int, tests: list[dict]) -> None:
@@ -315,7 +382,7 @@ def _je4(ws, journals: list[dict], prio: int, tests: list[dict]) -> None:
     ).number_format = "0.0%"
     _kv(ws, 7, "Jumlah pengecualian", f'=COUNTIF(R10:R{end},"Pengecualian")')
     cols = ["No", "No Jurnal", "Tgl Posting", "Akun Debit", "Akun Kredit", "Nilai (Rp)",
-            "Kriteria Terkena (K1–K10)", "User Pembuat", "Penyetuju", *ATTRS,
+            "Kriteria Terkena (K1–K11)", "User Pembuat", "Penyetuju", *ATTRS,
             "Reversal Awal Periode Berikut?", "Dokumen Diperiksa / Keterangan", "Ref. KK Akun",
             "Hasil (auto)", "Ref. Temuan (JE-6)"]  # fmt: skip
     _header(ws, 9, cols)

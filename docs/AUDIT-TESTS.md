@@ -29,10 +29,16 @@ Template `general-ledger` v1 (roles `id, date`=posting date`, account, account_n
 | code | needs | what it finds |
 |---|---|---|
 | `je_balance` | id, debit, credit (+date) | JE-2A: total Dr = Cr, unbalanced journals, posting range, monthly volume (`kind=summary` + `kind=unbalanced_journal`) |
-| `je_risk_screening` | id, date, account, debit, credit (+description, created_by, approved_by, source) | JE-3: K1–K10 per line, journal hits a criterion if any line does (`kind=summary` with per-criterion counts/values + one `kind=journal` per flagged journal, warning when ≥ `priority_min_criteria`) |
+| `je_risk_screening` | id, date, account, debit, credit (+description, created_by, approved_by, source) | JE-3: K1–K11 per line, journal hits a criterion if any line does (`kind=summary` with per-criterion counts/values + one `kind=journal` per flagged journal, warning when ≥ `priority_min_criteria`). K1/K3/K8 are `untestable` (reason, `used=false`) when their source/user column is entirely empty |
 | `tb_rollforward` | account, debit, credit + **dataset `tb`** | JE-2B: TB opening + GL movements = TB closing per account; error when \|diff\| ≥ 1 or account missing in TB |
+| `contra_accounts` | id, date, account, debit, credit (+account_name) | JE-3B: every (debit account, credit account) pair (`kind=summary` + one `kind=contra_pair` per pair, warning when anomalous, 20 largest journals each). Same logic as K11 (`tests/_contra.py`) |
 
-K1 manual→revenue prefix · K2 posting date in [window_start, window_end] · K3 maker in unusual_users · K4 weekend posting · K5 line value multiple of round_multiple · K6 blank description · K7 estimate-account prefix · K8 maker = approver · K9 line ≥ performance materiality · K10 auditor-defined Dr-prefix/Cr-prefix pairs (debit lines flagged). Disabled criteria (missing params/roles) report `used: false`. Line value = debit + credit (as in the KKP).
+K1 manual→revenue prefix · K2 posting date in [window_start, window_end] · K3 maker in unusual_users · K4 weekend posting · K5 line value multiple of round_multiple · K6 blank description · K7 estimate-account prefix · K8 maker = approver · K9 line ≥ performance materiality · K10 auditor-defined Dr-prefix/Cr-prefix pairs (debit lines flagged) · K11 anomalous contra account (debit lines flagged). Disabled criteria (missing params/roles) report `used: false`. Line value = debit + credit (as in the KKP).
+**Contra pairs (K11, `contra_accounts`)**: lines are aggregated per account and side; amount = dr × cr / max(total dr, total cr). Both sides with >1 account = *uncertain*, all combinations kept.
+- Rare: in ≤ `contra_max_journals` journals AND ≤ `contra_max_share` (5%) of the journals of both accounts. Accounts with < 1/share (20) journals cannot be judged (`unjudged_pair_count`); if no pair can be judged and no rule can apply (categories empty or matching no accounts), K11 is `untestable`.
+- Rules: `account_categories` (prefixes per category, longest wins) checked against the fixed matrix `RULES`. On uncertain pairs a rule is listed but does not trigger K11 (combined sales entries would all hit); rare uncertain pairs do.
+- Off in the engine defaults (KKP exports of older runs recompute flags from their stored params); engagements default to `contra_max_journals` = 3.
+
 Auxiliary datasets: `@register(..., datasets=["tb"])`; the engine passes `params["_datasets"][name] = (df, roles)` (never persisted). Reference fixture: `scripts/fixtures/je/*_maju_bersama.csv` reproduces the sample KKP numbers.
 
 ## Adding a test

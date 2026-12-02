@@ -212,10 +212,12 @@ def smoke_je() -> None:
     check(s["tb_rollforward"]["exception_count"] == 0, "JE-2: rollforward complete (0 differences)")
     scr = s["je_risk_screening"]
     check((scr["flagged_journals"], scr["priority_journals"]) == (7, 6), "JE-3: 7 journals >=1 criterion, 6 >=2")
+    con = s["contra_accounts"]
+    check(con["pair_count"] > 0 and bool(con["untestable"]), "JE-3B: contra pairs listed, rarity untestable on 13 journals")
     status, xlsx = call("GET", f"/runs/{run['run_id']}/kkp.xlsx", raw=True)
     with zipfile.ZipFile(io.BytesIO(xlsx)) as z:
         wb = z.read("xl/workbook.xml").decode()
-    check(status == 200 and 'name="JE-4"' in wb and 'name="Data_GL"' in wb, f"KKP workbook exported ({len(xlsx)} bytes)")
+    check(status == 200 and 'name="JE-3B"' in wb and 'name="JE-4"' in wb and 'name="Data_GL"' in wb, f"KKP workbook exported ({len(xlsx)} bytes)")
 
     # phase 2: working paper entries (insert-only versions) + sign-off
     def wp(kind, ref, data):

@@ -13,6 +13,8 @@ from audit_engine.mapping.journal_options import journal_options
 from audit_engine.mapping.layout import apply_layout, detect_layout
 from audit_engine.mapping.reader import read_grids, read_table, source_signature
 from audit_engine.templates.generator import read_marker
+from audit_engine.tests._contra import DEFAULTS as CONTRA_DEFAULTS
+from audit_engine.tests._contra import check_params as check_contra_params
 from audit_engine.tests.registry import all_tests, required_datasets, required_roles
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from psycopg.types.json import Jsonb
@@ -411,6 +413,8 @@ def enqueue_audit(
     codes = body.test_codes if body.test_codes is not None else list(tpl["default_tests"])
     if body.test_codes is None and "tb" in aux_ids and tpl["code"] == "general-ledger":
         codes.append("tb_rollforward")
+    if body.test_codes is None and eng and tpl["code"] == "general-ledger":
+        codes.append("contra_accounts")
     if not codes:
         raise HTTPException(status_code=400, detail="no test codes")
     known = set(all_tests())
@@ -433,6 +437,17 @@ def enqueue_audit(
             **screening_params(eng),
             **body.params.get("je_risk_screening", {}),
         }
+    if eng and "contra_accounts" in codes:  # same settings as K11 of the same run
+        resolved = params.get("je_risk_screening") or screening_params(eng)
+        params["contra_accounts"] = {
+            **{k: resolved[k] for k in CONTRA_DEFAULTS if k in resolved},
+            **body.params.get("contra_accounts", {}),
+        }
+    try:
+        for code in ("je_risk_screening", "contra_accounts"):
+            check_contra_params(params.get(code, {}))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     run_id = uuid.uuid4()
     with conn.transaction():
         locked = conn.execute(

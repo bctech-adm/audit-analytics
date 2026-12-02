@@ -6,6 +6,7 @@ import uuid
 from datetime import date, timedelta
 
 import psycopg
+from audit_engine.tests._contra import check_params as check_contra_params
 from audit_engine.tests.je_risk_screening import DEFAULTS as SCREENING_DEFAULTS
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
@@ -23,6 +24,7 @@ COLS = (
 # K2 default window around period end, as in the sample KKP (28 Dec – 15 Jan for FY Dec 31).
 WINDOW_BEFORE_DAYS = 3
 WINDOW_AFTER_DAYS = 15
+CONTRA_MAX_JOURNALS = 3  # K11 rarity, on by default inside an engagement
 
 
 class EngagementIn(BaseModel):
@@ -49,6 +51,10 @@ def check_screening_params(params: dict) -> None:
     unknown = sorted(set(params) - set(SCREENING_DEFAULTS))
     if unknown:
         raise HTTPException(status_code=400, detail=f"unknown screening params: {unknown}")
+    try:
+        check_contra_params(params)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 def screening_params(eng: dict) -> dict:
@@ -59,6 +65,7 @@ def screening_params(eng: dict) -> dict:
         "window_start": (pe - timedelta(days=WINDOW_BEFORE_DAYS)).isoformat(),
         "window_end": (pe + timedelta(days=WINDOW_AFTER_DAYS)).isoformat(),
         "performance_materiality": float(pm) if pm is not None else None,
+        "contra_max_journals": CONTRA_MAX_JOURNALS,
     }
     return {**base, **(eng["screening_params"] or {})}
 
