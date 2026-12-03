@@ -2,13 +2,13 @@
 .github
 .env
 .env.*
-node_modules
-.next
+**/node_modules
+**/.next
 dist
 build
 coverage
-.venv
-__pycache__
+**/.venv
+**/__pycache__
 .dart_tool
 docs
 *.md
