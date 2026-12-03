@@ -7,7 +7,7 @@ import { LayoutPanel } from "@/components/layout-panel";
 import { Badge, ErrorBox, Hash } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { canConfirmMapping, canRunAudit, formatCell, formatDate } from "@/lib/format";
-import { applyRule, buildRules, initialRows, type MappingRow } from "@/lib/mapping";
+import { activeOption, applyRule, buildRules, initialRows, isPoorOption, type MappingRow } from "@/lib/mapping";
 import { irrelevantReason } from "@/lib/relevance";
 import type {
   AuditEnqueued,
@@ -51,6 +51,8 @@ export default function UploadDetailPage() {
   const [tests, setTests] = useState<TestInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [hasTb, setHasTb] = useState(false);
+  // poor journal option the user explicitly accepted; another choice must be accepted again
+  const [accepted, setAccepted] = useState<string | null>(null);
   const [rows, setRows] = useState<MappingRow[]>([]);
   const [confirmedBy, setConfirmedBy] = useState("");
   const [validation, setValidation] = useState<ValidationSummary | null>(null);
@@ -144,6 +146,8 @@ export default function UploadDetailPage() {
   const editable = canConfirmMapping(upload.status);
   const fieldLabel = (key: string) => template.fields.find((f) => f.key === key)?.label ?? key;
   const sampleCols = upload.headers;
+  const journalOption = activeOption(rows, upload.journal_options);
+  const poorOption = isPoorOption(journalOption, upload.journal_options);
 
   return (
     <div className="space-y-6">
@@ -263,6 +267,10 @@ export default function UploadDetailPage() {
         {editable && upload.journal_options.length > 0 && (
           <JournalOptions
             options={upload.journal_options}
+            active={journalOption}
+            poor={poorOption}
+            accepted={accepted === journalOption?.method}
+            onAccept={(yes) => setAccepted(yes && journalOption ? journalOption.method : null)}
             onUse={(o) => setRows((prev) => applyRule(prev, o.rule))}
           />
         )}
@@ -278,7 +286,11 @@ export default function UploadDetailPage() {
                 onChange={(e) => setConfirmedBy(e.target.value)}
               />
             </label>
-            <button className="btn" onClick={confirmMapping} disabled={busy || !confirmedBy.trim()}>
+            <button
+              className="btn"
+              onClick={confirmMapping}
+              disabled={busy || !confirmedBy.trim() || (poorOption && accepted !== journalOption?.method)}
+            >
               {busy ? "Memproses…" : "Konfirmasi pemetaan & validasi"}
             </button>
           </div>
@@ -377,9 +389,17 @@ export default function UploadDetailPage() {
 
 function JournalOptions({
   options,
+  active,
+  poor,
+  accepted,
+  onAccept,
   onUse,
 }: {
   options: JournalOption[];
+  active: JournalOption | null;
+  poor: boolean;
+  accepted: boolean;
+  onAccept: (yes: boolean) => void;
   onUse: (o: JournalOption) => void;
 }) {
   const label = (o: JournalOption) => {
@@ -398,17 +418,41 @@ function JournalOptions({
         diubah.
       </p>
       <ul className="space-y-1">
-        {options.map((o) => (
-          <li key={o.method} className="flex flex-wrap items-center gap-2">
-            <button className="btn-outline" onClick={() => onUse(o)}>
-              Pakai
+        {options.map((o, i) => (
+          <li key={o.method} className="flex items-start gap-2">
+            <button
+              className={`${o === active ? "btn" : "btn-outline"} shrink-0`}
+              aria-pressed={o === active}
+              onClick={() => onUse(o)}
+            >
+              {o === active ? "✓ Dipakai" : "Pakai"}
             </button>
             <span>
+              {i === 0 && <b className="text-green-700 dark:text-green-400">Disarankan. </b>}
               {label(o)}: {o.journals} jurnal, {o.unbalanced} tidak seimbang ({o.unbalanced_lines} baris)
             </span>
           </li>
         ))}
       </ul>
+      {poor && active && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-md border border-red-600/50 bg-red-50 p-3 text-red-800 dark:bg-red-950/50 dark:text-red-200"
+        >
+          <p>
+            <b>
+              Opsi yang dipakai membuat {active.unbalanced} jurnal tidak seimbang; opsi yang disarankan hanya{" "}
+              {options[0].unbalanced}.
+            </b>{" "}
+            Pengelompokan ini kemungkinan tidak cocok untuk file ini, sehingga hasil uji per jurnal tidak dapat
+            diandalkan. Data yang sudah disimpan tidak bisa diubah.
+          </p>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={accepted} onChange={(e) => onAccept(e.target.checked)} />
+            Saya memahami dan tetap memakai opsi ini
+          </label>
+        </div>
+      )}
     </div>
   );
 }

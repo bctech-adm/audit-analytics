@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applyRule, buildRules, initialRows, type MappingRow } from "./mapping";
-import type { TemplateField, Upload } from "./types";
+import { activeOption, applyRule, buildRules, initialRows, isPoorOption, type MappingRow } from "./mapping";
+import type { JournalOption, TemplateField, Upload } from "./types";
 
 const field = (key: string): TemplateField => ({
   key,
@@ -116,5 +116,37 @@ describe("applyRule", () => {
   it("keeps a source column when the rule has one", () => {
     const rule = { source_column: "Keterangan", target_field: "description", transform };
     expect(buildRules(applyRule(rows, rule))).toEqual([rule]);
+  });
+});
+
+describe("journal options", () => {
+  const option = (method: JournalOption["method"], unbalanced: number): JournalOption => ({
+    method,
+    rule: {
+      source_column: null,
+      target_field: "journal_no",
+      transform: { kind: "journal_key", method, date: "Tanggal" },
+    },
+    journals: 100,
+    merged: 0,
+    unbalanced,
+    unbalanced_lines: unbalanced,
+  });
+  const options = [option("group_match", 2), option("group", 14), option("balance_run", 8024)];
+  const rows = initialRows([field("journal_no")], upload({}));
+
+  it("recognises the option in use, whatever the key order", () => {
+    expect(activeOption(rows, options)).toBeNull();
+    expect(activeOption(applyRule(rows, options[2].rule), options)).toBe(options[2]);
+    const transform = { date: "Tanggal", method: "group", kind: "journal_key" };
+    const saved = applyRule(rows, { ...options[1].rule, transform });
+    expect(activeOption(saved, options)).toBe(options[1]);
+    const edited = applyRule(rows, { ...options[1].rule, transform: { ...transform, date: "X" } });
+    expect(activeOption(edited, options)).toBeNull();
+  });
+
+  it("flags an option that is much worse than the suggested one", () => {
+    expect(options.map((o) => isPoorOption(o, options))).toEqual([false, false, true]);
+    expect(isPoorOption(null, options)).toBe(false);
   });
 });
