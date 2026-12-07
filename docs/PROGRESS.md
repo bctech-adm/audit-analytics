@@ -1,13 +1,22 @@
 # Progress
 
 ## Current
-**Done (2026-12-08, branch `feat/je-testing`, not committed yet) - C4 working-paper index:**
+**Done (2026-12-08, branch `feat/je-testing`) - C5 lock & archive:**
+- DB `0016_lock.sql`: engagement lock/archive columns; triggers (SQLSTATE `AA001`) freeze a locked engagement row and refuse new wp entries, evidence, runs and upload inserts/updates
+- Engine `audit_engine/archive.py`: pure `lock_blockers()` (reporting stage, every required checklist item incl. reporting, fresh partner sign-off, no runs in flight), `build_bundle()` (deterministic zip + `manifest.json` with every SHA-256), `verify_bundle()`
+- API `routes/archive.py`: `GET /lock`, `POST /lock` (partner only, permanent; bundle = run results, KKP JE/LS/AR/SAD/RR, evidence, audit_log.json, manifest; stored write-once in `storage.store_archive`; re-check under row lock; logs `engagement.lock`), `GET /archive.zip` (re-hashed, logged); `main.py` maps `AA001` -> 409; engagement responses carry lock columns; docs API.md, DATA-MODEL.md, DECISIONS.md
+- Web: "Kunci & arsip" panel on `/tahapan` (blockers, partner-only button with confirm, download + hash once locked), locked banner + download on the dashboard
+- Verified: make lint exit 0; make test exit 0: engine 318, api 30 unit, worker 8, web 51; tsc OK; API integration 37 passed twice + worker 16 on throwaway Postgres 17 (new `test_lock_and_archive`: 403 staff/API key, 409 blockers, lock OK, bundle hash == logged hash, `verify_bundle` clean, evidence bytes intact, writes after lock 409, direct app-role INSERT -> AA001, tampered bundle -> 409); make build + up, 0016 applied, `scripts/smoke.py` OK, live `/lock` 200 with blockers, web `/tahapan` 200. No local engagement was locked (permanent)
+
+- **Next:** C6 partner dashboard (last item of batch 5)
+
+**Done (2026-12-08, branch `feat/je-testing`) - C4 working-paper index:**
 - Engine `audit_engine/wp_index.py`: pure `build_index(cur, run_tests, evidence, has_tb)` -> 16 refs (JE-0/2/2B/3/3B/4/5/6, C2, LS, AR, AJE, SAD, RR, CL, EV) with status, items, detail, evidence, open notes, prepared/reviewed (JE refs share the KKP Uji Jurnal sign-off; others = last entry author, no reviewer)
 - API `routes/wp_index.py`: `GET /engagements/{id}/index` (read-only, no migration); docs API.md, DECISIONS.md
 - Web: page `/engagements/[id]/indeks` (table, each ref links to its page), dashboard hero link "Indeks kertas kerja"; `lib/wp-index.ts` (+ test)
 - Verified: make lint exit 0; make test exit 0: engine 314, api 30 unit, worker 8, web 51; tsc OK; API integration 36 passed twice on throwaway Postgres 17 (new `test_working_paper_index_counts_match`: index counts == /workpaper summary, /evidence, /risks, /checklist); make build + up, `scripts/smoke.py` OK, live `/index` 200 with JE-4/5/6, notes, RR, EV counts equal to the source endpoints, web `/indeks` 200
 
-- **Next:** C5 lock & archive (then C6 partner dashboard)
+- **Next:** C5 lock & archive — done above
 
 **Done (2026-12-08, branch `feat/je-testing`) - C3 risk register -> response:**
 - Engine `audit_engine/risks.py` (fixed assertions/levels/KKP refs, `check_risk()`: FS-line risk needs assertion, fraud => significant, known tests/KKP refs, no duplicates; pure `register()` joins response results, flags `unanswered`); `reports/risk_register.py` KKP `risks.xlsx` (RR-0 summary + entry ids, RR-1 risk -> procedure -> result)

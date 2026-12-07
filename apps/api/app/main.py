@@ -8,11 +8,13 @@ import time
 from contextlib import asynccontextmanager
 
 import psycopg
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from app import db
 from app.routes import (
     account_map,
+    archive,
     auth_users,
     engagements,
     evidence,
@@ -63,6 +65,14 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="audit-analytics API", lifespan=lifespan)
 
 
+@app.exception_handler(psycopg.Error)
+async def db_error(_request: Request, exc: psycopg.Error):
+    """A write refused by the C5 lock triggers (SQLSTATE AA001) is a 409, not a server error."""
+    if exc.sqlstate == db.LOCKED_SQLSTATE:
+        return JSONResponse(status_code=409, content={"detail": "perikatan sudah dikunci"})
+    raise exc
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
@@ -78,5 +88,6 @@ app.include_router(stages.router)
 app.include_router(risks.router)
 app.include_router(evidence.router)
 app.include_router(wp_index.router)
+app.include_router(archive.router)
 app.include_router(account_map.router)
 app.include_router(auth_users.router)

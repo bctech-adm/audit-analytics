@@ -277,6 +277,14 @@ export default function EngagementPage() {
         </div>
       </section>
       <ErrorBox message={error} />
+      {eng.locked_at && (
+        <div className="card flex flex-wrap items-center gap-3">
+          <StatusLine status="good">
+            Perikatan dikunci {formatDate(eng.locked_at)}; data hanya bisa dibaca.
+          </StatusLine>
+          <a className="btn" href={`/api/engagements/${eng.id}/archive.zip`}>Unduh arsip (zip)</a>
+        </div>
+      )}
       {ov.risks.unanswered.length > 0 && (
         <Link href={`/engagements/${eng.id}/risiko`} className="card block hover:underline">
           <StatusLine status="warning">

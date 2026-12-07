@@ -266,6 +266,10 @@ export interface Engagement {
   stage: Stage;
   created_at: string;
   updated_at: string;
+  locked_at: string | null;
+  locked_by: string | null;
+  archive_sha256: string | null;
+  archive_size: number | null;
 }
 
 export interface EngagementUpload {
@@ -879,4 +883,14 @@ export interface IndexRow {
 export interface WpIndex {
   latest_run_id: string | null;
   rows: IndexRow[];
+}
+
+// C5 lock & archive (GET/POST /engagements/{id}/lock)
+export interface LockStatus {
+  locked: boolean;
+  locked_at: string | null;
+  locked_by: string | null;
+  archive_sha256: string | null;
+  archive_size: number | null;
+  blockers: string[];
 }

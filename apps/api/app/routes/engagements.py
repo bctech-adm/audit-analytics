@@ -19,7 +19,8 @@ router = APIRouter()
 
 COLS = (
     "id, client_name, period_start, period_end, balance_date, overall_materiality,"
-    " performance_materiality, screening_params, fs_grouping, stage, created_at, updated_at"
+    " performance_materiality, screening_params, fs_grouping, stage, created_at, updated_at,"
+    " locked_at, locked_by, archive_sha256, archive_size"
 )
 # K2 default window around period end, as in the sample KKP (28 Dec – 15 Jan for FY Dec 31).
 WINDOW_BEFORE_DAYS = 3

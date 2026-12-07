@@ -152,3 +152,26 @@ def _rmdir_quiet(d: Path) -> None:
         d.rmdir()
     except OSError:
         pass
+
+
+def store_archive(data: bytes, tenant_id: uuid.UUID, engagement_id: uuid.UUID) -> tuple[Path, str]:
+    """C5 bundle -> $UPLOAD_DIR/archives/<tenant>/<engagement>/<sha256>.zip (write-once, 0o444).
+
+    Returns (path, sha256). Never overwrites: an existing file must already hold these bytes."""
+    sha = hashlib.sha256(data).hexdigest()
+    target_dir = upload_dir() / "archives" / str(tenant_id) / str(engagement_id)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    final = target_dir / f"{sha}.zip"
+    if final.exists():
+        read_verified(final, sha)
+        return final, sha
+    tmp = target_dir / f".incoming-{uuid.uuid4().hex}.zip"
+    try:
+        with open(tmp, "xb") as out:
+            out.write(data)
+        tmp.rename(final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.chmod(final, 0o444)
+    return final, sha

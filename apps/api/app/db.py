@@ -25,6 +25,9 @@ _MIGRATION_LOCK = 724_001  # pg_advisory_lock key, arbitrary but fixed
 DEMO_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
+LOCKED_SQLSTATE = "AA001"  # raised by the C5 lock triggers (0016_lock.sql)
+
+
 def db_dir() -> Path:
     return Path(os.environ.get("DB_DIR", _DEFAULT_DB_DIR))
 

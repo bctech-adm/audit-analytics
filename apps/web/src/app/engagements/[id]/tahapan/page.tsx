@@ -6,9 +6,10 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ErrorBox, StatusLine } from "@/components/ui";
-import { ApiError, api, errorText, putJson } from "@/lib/api";
+import { ApiError, api, errorText, postJson, putJson } from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import type { Checklist, ChecklistItem, ChecklistStatus, Stage } from "@/lib/types";
+import { useMe } from "@/lib/me";
+import type { Checklist, ChecklistItem, ChecklistStatus, LockStatus, Stage } from "@/lib/types";
 
 const STATUS_LABELS: Record<ChecklistStatus, string> = {
   open: "Belum",
@@ -63,6 +64,71 @@ function ItemRow({ item, onSave }: {
         </button>
       </td>
     </tr>
+  );
+}
+
+// C5: permanent lock + archive bundle. Partner only; the server lists what still blocks it.
+function LockPanel({ id, onLocked }: { id: string; onLocked: () => void }) {
+  const me = useMe();
+  const [lock, setLock] = useState<LockStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<LockStatus>(`/engagements/${id}/lock`)
+      .then(setLock)
+      .catch((e) => setError(errorText(e)));
+  }, [id]);
+
+  async function doLock() {
+    if (!confirm("Kunci perikatan secara permanen? Setelah dikunci tidak ada data yang bisa diubah.")) return;
+    setBusy(true);
+    try {
+      setLock(await postJson<LockStatus>(`/engagements/${id}/lock`, {}));
+      setError(null);
+      onLocked();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!lock) return error ? <ErrorBox message={error} /> : null;
+  return (
+    <section className="card flex flex-col gap-3">
+      <h2 className="h2">Kunci &amp; arsip</h2>
+      <ErrorBox message={error} />
+      {lock.locked ? (
+        <>
+          <StatusLine status="good">
+            Dikunci {formatDate(lock.locked_at ?? "")} oleh {lock.locked_by}. Tidak ada data baru
+            yang bisa ditambahkan.
+          </StatusLine>
+          <p className="muted break-all font-mono text-xs">SHA-256 arsip: {lock.archive_sha256}</p>
+          <a className="btn self-start" href={`/api/engagements/${id}/archive.zip`}>Unduh arsip (zip)</a>
+        </>
+      ) : (
+        <>
+          <p className="muted text-sm">
+            Mengunci bersifat permanen: tahap menjadi Arsip, arsip (KKP, hasil uji, bukti, jejak
+            audit, manifest SHA-256) dibuat sekali, dan database menolak perubahan berikutnya.
+          </p>
+          {lock.blockers.length > 0 ? (
+            <ul className="list-disc pl-5 text-sm">
+              {lock.blockers.map((b) => <li key={b}>{b}</li>)}
+            </ul>
+          ) : (
+            <StatusLine status="good">Semua syarat terpenuhi.</StatusLine>
+          )}
+          <button className="btn self-start" type="button" onClick={doLock}
+            disabled={busy || lock.blockers.length > 0 || me?.role !== "partner"}>
+            {busy ? "Membuat arsip…" : "Kunci & arsipkan"}
+          </button>
+          {me && me.role !== "partner" && <p className="muted text-xs">Hanya partner yang dapat mengunci.</p>}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -168,6 +234,10 @@ export default function StagesPage() {
           {needsReason ? "Tetap pindah" : "Pindah tahap"}
         </button>
       </form>
+
+      <LockPanel id={id} onLocked={() => {
+        api<Checklist>(`/engagements/${id}/checklist`).then(setC).catch((e) => setError(errorText(e)));
+      }} />
 
       {c.stages.filter((s) => s.code !== "archived").map((s) => (
         <section key={s.code} className="card">

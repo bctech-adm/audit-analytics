@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import uuid
+import zipfile
 from datetime import date
 from pathlib import Path
 
@@ -1525,3 +1527,120 @@ def test_working_paper_index_counts_match(client):
     assert idx["LS"]["status"] == idx["AR"]["status"] == "done"
     assert idx["JE-2"]["status"] == "not_started"  # no GL run yet
     assert idx["RR"]["prepared"]["name"] and idx["RR"]["reviewed"] is None
+
+
+def test_lock_and_archive(client):
+    """C5: partner-only permanent lock, archive bundle with verifiable hashes, writes refused."""
+    from audit_engine.archive import MANIFEST, verify_bundle
+    from audit_engine.checklists import ITEMS
+
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    eid = client.post("/engagements", headers=H, json={
+        "client_name": f"PT C5 {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    }).json()["id"]  # fmt: skip
+    base = f"/engagements/{eid}"
+    _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    r = client.post(f"{base}/workpaper", headers=H, json={
+        "kind": "finding", "author": "auditor",
+        "data": {"description": "Selisih kas", "category": "Salah saji"}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    pdf = b"%PDF-1.4 arsip " + uuid.uuid4().bytes
+    r = client.post(f"{base}/evidence", headers=H, files={"file": ("bukti.pdf", io.BytesIO(pdf))},
+                    data={"target_kind": "finding", "target_ref": "1", "author": "auditor"})  # fmt: skip
+    assert r.status_code == 201, r.text
+
+    st_id, st = _user(client, "staff")
+    se_id, se = _user(client, "senior")
+    pa_id, pa = _user(client, "partner")
+    r = client.put(f"{base}/members", headers=H, json={"user_ids": [st_id, se_id, pa_id]})
+    assert r.status_code == 200, r.text
+
+    assert client.post(f"{base}/lock", headers=st).status_code == 403
+    assert client.post(f"{base}/lock", headers=H).status_code == 403  # API key is not a partner
+    r = client.post(f"{base}/lock", headers=pa)
+    assert r.status_code == 409 and "tahap harus reporting" in r.text
+    assert len(client.get(f"{base}/lock", headers=pa).json()["blockers"]) == 3
+    assert client.get(f"{base}/archive.zip", headers=pa).status_code == 404
+
+    for i in ITEMS:
+        if i["required"]:
+            r = client.put(
+                f"{base}/checklist/{i['code']}",
+                headers=H,
+                json={"status": "done", "author": "auditor"},
+            )
+            assert r.status_code == 200, r.text
+    assert client.put(f"{base}/stage", headers=H, json={"stage": "reporting"}).status_code == 200
+    for slot, who in (("prepared", st), ("senior", se), ("partner", pa)):
+        r = client.post(
+            f"{base}/workpaper", headers=who, json={"kind": "signoff", "ref": slot, "data": {}}
+        )
+        assert r.status_code == 201, r.text
+    assert client.get(f"{base}/lock", headers=pa).json()["blockers"] == []
+
+    r = client.post(f"{base}/lock", headers=pa)
+    assert r.status_code == 200, r.text
+    lock = r.json()
+    assert (
+        lock["locked"]
+        and lock["locked_by"] == f"user:{pa_id}"
+        and lock["blockers"] == ["perikatan sudah dikunci"]
+    )
+    assert client.get(base, headers=pa).json()["stage"] == "archived"
+
+    r = client.get(f"{base}/archive.zip", headers=st)
+    assert r.status_code == 200 and r.headers["x-archive-sha256"] == lock["archive_sha256"]
+    assert hashlib.sha256(r.content).hexdigest() == lock["archive_sha256"]
+    assert len(r.content) == lock["archive_size"]
+    assert verify_bundle(r.content) == []
+    with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
+        names = set(zf.namelist())
+        manifest = json.loads(zf.read(MANIFEST))
+        ev_name = next(n for n in names if n.startswith("evidence/finding-1/"))
+        assert zf.read(ev_name) == pdf
+        log = json.loads(zf.read("audit_log.json"))
+    assert {"kkp/SAD.xlsx", "kkp/Risk-Register.xlsx", "kkp/Lead-Schedule.xlsx",
+            "kkp/Analytical-Review.xlsx", "audit_log.json", MANIFEST} <= names  # fmt: skip
+    assert (
+        manifest["engagement"]["id"] == eid
+        and manifest["evidence"][0]["file_sha256"] == hashlib.sha256(pdf).hexdigest()
+    )
+    assert {s["slot"] for s in manifest["signoffs"]} == {"prepared", "senior", "partner"}
+    assert {x["action"] for x in log} >= {
+        "workpaper.finding",
+        "evidence.attach",
+        "engagement.stage",
+    }
+    logs = sql("SELECT result FROM audit_log WHERE action = 'engagement.lock'"
+               " AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
+    assert len(logs) == 1 and logs[0]["result"]["archive_sha256"] == lock["archive_sha256"]
+
+    # every write after the lock is refused (API 409, enforced by DB triggers)
+    r = client.post(f"{base}/workpaper", headers=H, json={
+        "kind": "finding", "author": "x", "data": {"description": "Baru", "category": "Lainnya"}})  # fmt: skip
+    assert r.status_code == 409, r.text
+    r = client.post(f"{base}/evidence", headers=H, files={"file": ("b.pdf", io.BytesIO(pdf + b"2"))},
+                    data={"target_kind": "finding", "target_ref": "1", "author": "x"})  # fmt: skip
+    assert r.status_code == 409, r.text
+    r = client.post("/uploads", headers=H, data={"template_id": tpls["trial-balance"]["id"], "engagement_id": eid},
+                    files={"file": ("tb.csv", io.BytesIO((JE_FIX / "tb_maju_bersama.csv").read_bytes()), "text/csv")})  # fmt: skip
+    assert r.status_code == 409, r.text
+    assert client.patch(base, headers=H, json={"overall_materiality": 1}).status_code == 409
+    assert client.put(f"{base}/stage", headers=H, json={"stage": "reporting"}).status_code == 409
+    assert client.post(f"{base}/lock", headers=pa).status_code == 409
+    with psycopg.connect(APP_DB) as conn, pytest.raises(psycopg.Error) as exc:
+        conn.execute("INSERT INTO wp_entries (tenant_id, engagement_id, kind, ref, data, author)"
+                     " SELECT tenant_id, id, 'memo', 'je0', '{}', 'x' FROM engagements WHERE id = %s",
+                     (eid,))  # fmt: skip
+    assert exc.value.sqlstate == "AA001"
+
+    # tampered bundle on disk → download refused
+    path = Path(
+        sql("SELECT archive_path FROM engagements WHERE id = %s", (eid,))[0]["archive_path"]
+    )
+    path.chmod(0o644)
+    path.write_bytes(b"tampered")
+    assert client.get(f"{base}/archive.zip", headers=pa).status_code == 409
