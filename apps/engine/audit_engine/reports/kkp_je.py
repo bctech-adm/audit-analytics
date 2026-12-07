@@ -90,6 +90,7 @@ def build_kkp_je(
     screening_params: dict,
     provenance: dict,
     workpaper: dict[str, list[dict]] | None = None,
+    evidence: list[dict] | None = None,
 ) -> bytes:
     """Build the KKP workbook.
 
@@ -101,6 +102,7 @@ def build_kkp_je(
     provenance: run_id, filename, file_sha256, dataset_sha256, tb_dataset_sha256, generated_at.
     workpaper: current auditor entries by kind (memo, je_test, topside, finding, signoff), each
         ``{ref, data}``; filled into JE-0/4/5/6 instead of leaving the yellow cells empty.
+    evidence: attachments linked to JE-4/5/6 refs; given → a "Bukti" sheet lists them.
     """
     wb = Workbook()
     bal = _summary(findings.get("je_balance", []))
@@ -124,6 +126,10 @@ def build_kkp_je(
     )
     _je5(wb.create_sheet("JE-5"), memo, wp.get("topside", []))
     _je6(wb.create_sheet("JE-6"), wp.get("finding", []))
+    if evidence is not None:
+        from audit_engine.reports.evidence import evidence_sheet
+
+        evidence_sheet(wb.create_sheet("Bukti"), evidence)
     _data_gl(wb.create_sheet("Data_GL"), gl, gl_roles, screening_params)
     _legend(wb.create_sheet("Legenda"))
 

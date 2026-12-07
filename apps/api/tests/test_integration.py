@@ -1109,6 +1109,75 @@ def test_lead_sheets_and_kkp_export(client):
     assert r.status_code == 422
 
 
+def test_evidence_attach_dedup_integrity_and_kkp(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={
+        "client_name": f"PT EV {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    })  # fmt: skip
+    eid = r.json()["id"]
+    url = f"/engagements/{eid}/evidence"
+    pdf = b"%PDF-1.4 konfirmasi bank " + uuid.uuid4().bytes
+
+    def attach(kind, ref, data=pdf, name="konfirmasi.pdf"):
+        return client.post(url, headers=H, files={"file": (name, io.BytesIO(data))},
+                           data={"target_kind": kind, "target_ref": ref, "author": "auditor",
+                                 "description": "Konfirmasi bank"})  # fmt: skip
+
+    def attach_logs():
+        return sql("SELECT params, result FROM audit_log WHERE action = 'evidence.attach'"
+                   " AND params->>'engagement_id' = %s ORDER BY id", (eid,))  # fmt: skip
+
+    r = attach("fs_line", "kas_setara_kas")
+    assert r.status_code == 201, r.text
+    first = r.json()
+    assert first["file_sha256"] == hashlib.sha256(pdf).hexdigest() and not first["deduplicated"]
+    r = attach("fs_line", "kas_setara_kas")  # same bytes, same ref: no new row, no new log
+    assert r.status_code == 200 and r.json()["deduplicated"] and r.json()["id"] == first["id"]
+    assert len(attach_logs()) == 1
+    assert attach("fs_line", "bukan_baris").status_code == 400
+    assert attach("finding", "1").status_code == 400  # finding not in the working paper yet
+    assert attach("fs_line", "kas_setara_kas", name="x.exe").status_code == 400
+    r = client.post(f"/engagements/{eid}/workpaper", headers=H, json={
+        "kind": "finding", "author": "auditor",
+        "data": {"description": "Selisih kas", "category": "Salah saji"}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    r = attach("finding", r.json()["ref"])
+    assert r.status_code == 201, r.text
+    logs = attach_logs()
+    assert len(logs) == 2 and logs[1]["result"]["file_reused"] is True
+    paths = sql("SELECT DISTINCT file_path FROM evidence WHERE engagement_id = %s", (eid,))
+    assert len(paths) == 1  # one write-once file for both refs
+    ev = client.get(url, headers=H).json()
+    assert len(ev["items"]) == 2 and ev["targets"]["finding"][0]["label"] == "Selisih kas"
+    assert {"ref": "kas_setara_kas", "label": "Kas dan setara kas"} in ev["targets"]["fs_line"]
+
+    r = client.get(f"{url}/{first['id']}/file", headers=H)
+    assert r.status_code == 200 and r.content == pdf
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["x-evidence-sha256"] == first["file_sha256"]
+    assert client.get(f"{url}/{uuid.uuid4()}/file", headers=H).status_code == 404
+
+    # KKP lead sheets list FS-line evidence with its hash
+    _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    r = client.get(f"/engagements/{eid}/lead-sheets.xlsx", headers=H)
+    assert r.status_code == 200, r.text
+    from openpyxl import load_workbook
+
+    b = load_workbook(io.BytesIO(r.content))["Bukti"]
+    assert (b["B5"].value, b["D5"].value) == ("kas_setara_kas", first["file_sha256"])
+    assert b["B6"].value is None  # the finding evidence belongs to the JE KKP, not here
+
+    # tampered file on disk → integrity error, also when re-attaching the same bytes
+    path = Path(paths[0]["file_path"])
+    path.chmod(0o644)
+    path.write_bytes(b"tampered")
+    assert client.get(f"{url}/{first['id']}/file", headers=H).status_code == 409
+    assert attach("fs_line", "piutang_usaha").status_code == 409
+
+
 def test_engagement_on_prefix_categories_keeps_v1():
     eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,
            "screening_params": {"account_categories": {"kas": ["11"]}}}  # fmt: skip
@@ -1281,6 +1350,8 @@ def test_engagement_membership_scopes_access(client, bank_template):
         "TRUNCATE audit_log",
         "DELETE FROM uploads",
         "UPDATE templates SET name = name",
+        "UPDATE evidence SET filename = filename",
+        "DELETE FROM evidence",
         "DROP TRIGGER IF EXISTS raw_rows_append_only ON raw_rows",
         "INSERT INTO schema_migrations (name) VALUES ('9999_fake.sql')",
     ],

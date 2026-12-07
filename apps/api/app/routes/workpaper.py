@@ -54,6 +54,22 @@ def load_entries(conn: psycopg.Connection, engagement_id) -> list[dict]:
     ).fetchall()
 
 
+EVIDENCE_COLS = (
+    "id, engagement_id, target_kind, target_ref, filename, file_sha256, file_size, description,"
+    " uploaded_by, created_at"
+)
+
+
+def list_evidence(conn: psycopg.Connection, engagement_id, kinds=None) -> list[dict]:
+    """A4 attachments of the engagement, optionally only those linked to the given target kinds."""
+    rows = conn.execute(
+        f"SELECT {EVIDENCE_COLS} FROM evidence WHERE engagement_id = %s"
+        " ORDER BY target_kind, target_ref, created_at",
+        (engagement_id,),
+    ).fetchall()
+    return [r for r in rows if kinds is None or r["target_kind"] in kinds]
+
+
 def journal_snapshot(conn: psycopg.Connection, run_id, journal_no: str) -> dict:
     """The journal as flagged by the run's screening (server-side copy, not client input)."""
     row = conn.execute(
@@ -310,6 +326,7 @@ def get_lead_sheets_xlsx(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTe
          "period_end": eng["period_end"]},
         ls,
         {**ls, "generated_at": datetime.now(UTC).isoformat(timespec="seconds")},
+        list_evidence(conn, engagement_id, {"fs_line"}),
     )  # fmt: skip
     with conn.transaction():
         db.log_action(

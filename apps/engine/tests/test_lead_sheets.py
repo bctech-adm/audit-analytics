@@ -70,3 +70,26 @@ def test_xlsx_has_summary_line_sheets_and_unmapped():
     assert ls0["B12"].value == "Kas dan setara kas" and ls0["H12"].value == 1300.1
     ls3 = wb["LS-3"]
     assert ls3["A5"].value == "6101" and ls3["I5"].value == "AJE-1, PAJE-1"
+
+
+def test_xlsx_evidence_sheet_lists_refs_and_hashes():
+    import io
+    from datetime import UTC, datetime
+
+    from openpyxl import load_workbook
+
+    from audit_engine.reports.lead_sheets import build_lead_sheets
+
+    ev = [{"target_kind": "fs_line", "target_ref": "kas_setara_kas", "filename": "rek-koran.pdf",
+           "file_sha256": "cd" * 32, "file_size": 1234, "description": "Konfirmasi bank",
+           "uploaded_by": "Auditor", "created_at": datetime(2026, 12, 8, tzinfo=UTC)}]  # fmt: skip
+    prov = {"tb_upload_id": "u1", "tb_dataset_sha256": "ab" * 32, "fs_line_set": "sak-1",
+            "entry_refs": [], "generated_at": "2026-12-08T00:00:00+00:00"}  # fmt: skip
+    eng = {"client_name": "PT Contoh", "period_start": "2025-01-01", "period_end": "2025-12-31"}
+    wb = load_workbook(io.BytesIO(build_lead_sheets(eng, lead_sheets(TB, [], FS_MAP), prov, ev)))
+    b = wb["Bukti"]
+    assert [c.value for c in b[5]][:5] == ["Baris LK", "kas_setara_kas", "rek-koran.pdf",
+                                           "cd" * 32, 1234]  # fmt: skip
+    assert b["H5"].value == "2026-12-08T00:00:00+00:00"
+    empty = load_workbook(io.BytesIO(build_lead_sheets(eng, lead_sheets(TB, [], FS_MAP), prov, [])))
+    assert empty["Bukti"]["A5"].value.startswith("—")

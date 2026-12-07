@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from audit_engine.lead_sheets import KEYS, _total
+from audit_engine.reports.evidence import evidence_sheet
 from audit_engine.reports.kkp_je import BOLD, MONEY, _header, _kv, _title, _widths
 
 COLS = ["PY (saldo awal)", "Unadjusted", "AJE", "RJE", "Audited", "PAJE (tidak dibukukan)"]
@@ -43,9 +44,12 @@ def _accounts(ws: Worksheet, title: str, note: str, rows: list[dict], totals: di
     ws.freeze_panes = "A5"
 
 
-def build_lead_sheets(engagement: dict, sheets: dict, provenance: dict) -> bytes:
+def build_lead_sheets(
+    engagement: dict, sheets: dict, provenance: dict, evidence: list[dict] | None = None
+) -> bytes:
     """engagement: client_name, period_start, period_end; sheets: lead_sheets() output;
-    provenance: tb_upload_id, tb_dataset_sha256, fs_line_set, entry_refs, generated_at."""
+    provenance: tb_upload_id, tb_dataset_sha256, fs_line_set, entry_refs, generated_at;
+    evidence: attachments linked to FS lines; given → a "Bukti" sheet lists them."""
     wb = Workbook()
     ws = wb.active
     ws.title = "LS-0 Ringkasan"
@@ -80,6 +84,8 @@ def build_lead_sheets(engagement: dict, sheets: dict, provenance: dict) -> bytes
     ws.cell(r, 2, "Total (harus 0 bila TB seimbang)").font = BOLD
     _money_row(ws, r, 4, sheets["totals"], bold=True)
     _widths(ws, [16, 44, 26, 18, 18, 16, 16, 18, 18])
+    if evidence is not None:
+        evidence_sheet(wb.create_sheet("Bukti"), evidence)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

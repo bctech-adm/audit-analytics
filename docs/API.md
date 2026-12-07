@@ -204,6 +204,12 @@ KKP Uji Jurnal workbook (JE-0, JE-2, JE-3, JE-3B contra accounts, JE-4 prefilled
 - `GET /engagements/{id}/workpaper/history?kind=&ref=` → 200 all versions, newest first.
 - `GET /runs/{id}/kkp.xlsx` fills JE-0 memo + sign-offs, JE-4 attribute rows, JE-5 recon + rows, JE-6 from the current entries.
 
+### Evidence (A4)
+- `GET /engagements/{id}/evidence` → `{items: [Evidence], targets: {je_test|topside|finding|fs_line: [{ref, label}]}}`; `Evidence` = `{id, engagement_id, target_kind, target_ref, filename, file_sha256, file_size, description, uploaded_by, created_at}`; targets = current KKP entries + the sak-1 FS lines.
+- `POST /engagements/{id}/evidence` multipart `file` (.pdf .png .jpg .jpeg .xlsx .xls .csv, max `MAX_UPLOAD_MB`), `target_kind`, `target_ref`, `description?`, `author?` → 201 `Evidence + {deduplicated: false}`, logged `evidence.attach` (target, filename, sha256, size, `file_reused`); same bytes already on that ref → 200 existing row `{deduplicated: true}`, not logged again. 400 bad extension / empty / unknown ref (wp ref must be a current entry, fs_line a sak-1 code); 409 when the stored file with the same hash no longer matches it.
+- `GET /engagements/{id}/evidence/{evidence_id}/file` → original bytes after re-hashing (409 `integrity check failed` on mismatch or missing file); PDF/images `inline`, others `attachment`; headers `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox`, `X-Evidence-SHA256`.
+- KKP: `runs/{id}/kkp.xlsx` and `lead-sheets.xlsx` get a "Bukti" sheet listing the JE-4/5/6 resp. FS-line attachments (ref, file, sha256, size, uploader, date).
+
 ### `GET /audit-log?upload_id=<id>&run_id=<id>&limit=200` → 200 `[AuditLogEntry]`
 `{id, action, actor, upload_id, run_id, params, result, created_at}` ordered by id, tenant-scoped.
 

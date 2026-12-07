@@ -12,7 +12,12 @@ export function buildUpstreamUrl(apiUrl: string, path: string[], search: string)
 export const SESSION_COOKIE = "aa_session";
 
 /** Response headers passed back to the browser. */
-export const PASSTHROUGH_RESPONSE_HEADERS = ["content-type", "content-disposition"];
+export const PASSTHROUGH_RESPONSE_HEADERS = [
+  "content-type",
+  "content-disposition",
+  "x-content-type-options",
+  "content-security-policy",
+];
 
 /** Request headers forwarded upstream (content-type carries the multipart boundary). */
 export const PASSTHROUGH_REQUEST_HEADERS = ["content-type", "accept"];
