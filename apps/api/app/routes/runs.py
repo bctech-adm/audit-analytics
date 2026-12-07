@@ -14,21 +14,26 @@ import psycopg
 from audit_engine.frames import build_frame
 from audit_engine.integrity.hashing import hash_records
 from audit_engine.reports.kkp_je import build_kkp_je
+from audit_engine.reports.results import build_results_xlsx
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from app import db, workpaper
-from app.auth import Conn, CurrentTenant
+from app.auth import Conn, CurrentTenant, Tenant
 from app.routes.templates import XLSX_MEDIA
+from app.routes.uploads import load_upload
 from app.routes.workpaper import load_entries
 
 router = APIRouter()
 
 
-def load_run(conn: psycopg.Connection, tenant_id: uuid.UUID, run_id: uuid.UUID) -> dict:
+def load_run(conn: psycopg.Connection, tenant: Tenant, run_id: uuid.UUID) -> dict:
+    member, args = tenant.engagement_clause("u.engagement_id", allow_null=True)
     row = conn.execute(
-        "SELECT id, upload_id, status, test_codes, params, roles, datasets, dataset_sha256, error,"
-        " created_at, started_at, finished_at FROM audit_runs WHERE id = %s AND tenant_id = %s",
-        (run_id, tenant_id),
+        "SELECT r.id, r.upload_id, r.status, r.test_codes, r.params, r.roles, r.datasets,"
+        " r.dataset_sha256, r.error, r.created_at, r.started_at, r.finished_at"
+        " FROM audit_runs r JOIN uploads u ON u.id = r.upload_id"
+        f" WHERE r.id = %s AND r.tenant_id = %s{member}",
+        (run_id, tenant.id, *args),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="run not found")
@@ -70,9 +75,11 @@ def list_runs(conn: Conn, tenant: CurrentTenant, upload_id: uuid.UUID | None = N
     sql = (
         "SELECT r.id, r.upload_id, r.status, r.test_codes, r.created_at, r.finished_at,"
         " (SELECT count(*) FROM audit_findings f WHERE f.run_id = r.id)::int AS finding_count"
-        " FROM audit_runs r WHERE r.tenant_id = %s"
+        " FROM audit_runs r JOIN uploads u ON u.id = r.upload_id WHERE r.tenant_id = %s"
     )
-    args: list = [tenant.id]
+    member, member_args = tenant.engagement_clause("u.engagement_id", allow_null=True)
+    sql += member
+    args: list = [tenant.id, *member_args]
     if upload_id:
         sql += " AND r.upload_id = %s"
         args.append(upload_id)
@@ -81,7 +88,7 @@ def list_runs(conn: Conn, tenant: CurrentTenant, upload_id: uuid.UUID | None = N
 
 @router.get("/runs/{run_id}")
 def get_run(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
-    run = load_run(conn, tenant.id, run_id)
+    run = load_run(conn, tenant, run_id)
     summary: dict[str, dict] = {}
     for r in conn.execute(
         "SELECT test_code, severity, count(*)::int AS n FROM audit_findings WHERE run_id = %s"
@@ -99,13 +106,13 @@ def get_run(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
 def get_findings(
     run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, test_code: str | None = None
 ) -> list[dict]:
-    load_run(conn, tenant.id, run_id)
+    load_run(conn, tenant, run_id)
     return fetch_findings(conn, run_id, test_code)
 
 
 @router.get("/runs/{run_id}/findings.csv")
 def get_findings_csv(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Response:
-    load_run(conn, tenant.id, run_id)
+    load_run(conn, tenant, run_id)
     return Response(
         findings_csv(fetch_findings(conn, run_id, None)),
         media_type="text/csv; charset=utf-8",
@@ -116,7 +123,7 @@ def get_findings_csv(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Re
 @router.get("/runs/{run_id}/kkp.xlsx")
 def get_kkp_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Response:
     """KKP Uji Jurnal workbook for a finished JE run (docs/API.md)."""
-    run = load_run(conn, tenant.id, run_id)
+    run = load_run(conn, tenant, run_id)
     if run["status"] != "done" or "je_risk_screening" not in run["test_codes"]:
         raise HTTPException(status_code=409, detail="needs a finished run with je_risk_screening")
     up = conn.execute(
@@ -182,6 +189,60 @@ def get_kkp_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Respon
     )
 
 
+@router.get("/runs/{run_id}/results.xlsx")
+def get_results_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Response:
+    """All findings of a finished run as flat Excel tables (docs/API.md)."""
+    run = load_run(conn, tenant, run_id)
+    if run["status"] != "done":
+        raise HTTPException(status_code=409, detail="needs a finished run")
+    up = conn.execute(
+        "SELECT u.filename, u.file_sha256, e.client_name, e.period_start, e.period_end"
+        " FROM uploads u LEFT JOIN engagements e ON e.id = u.engagement_id WHERE u.id = %s",
+        (run["upload_id"],),
+    ).fetchone()
+    rows = conn.execute(
+        "SELECT row_index, data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+        (run["upload_id"],),
+    ).fetchall()
+    if hash_records([r["data"] for r in rows]) != run["dataset_sha256"]:
+        raise HTTPException(status_code=409, detail="integrity check failed: dataset changed")
+    xlsx = build_results_xlsx(
+        meta=[
+            ("Klien", up["client_name"]),
+            (
+                "Periode",
+                f"{up['period_start']} s.d. {up['period_end']}" if up["client_name"] else None,
+            ),
+            ("File data", up["filename"]),
+            ("Jumlah baris data", len(rows)),
+            ("SHA-256 file asli", up["file_sha256"]),
+            ("SHA-256 dataset (diverifikasi)", run["dataset_sha256"]),
+            ("ID audit run", str(run_id)),
+            ("Run selesai", str(run["finished_at"])),
+            ("Diekspor", datetime.now(UTC).isoformat(timespec="seconds")),
+        ],
+        findings=fetch_findings(conn, run_id, None),
+        rows=rows,
+        id_field=run["roles"].get("id"),
+    )
+    with conn.transaction():
+        db.log_action(
+            conn,
+            action="report.export",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            upload_id=run["upload_id"],
+            run_id=run_id,
+            params={"format": "results.xlsx"},
+            result={"bytes": len(xlsx), "sha256": hashlib.sha256(xlsx).hexdigest()},
+        )
+    return Response(
+        xlsx,
+        media_type=XLSX_MEDIA,
+        headers={"Content-Disposition": f'attachment; filename="Hasil-Uji-{run_id}.xlsx"'},
+    )
+
+
 def _num(v):
     return float(v) if v is not None else None
 
@@ -194,6 +255,14 @@ def list_audit_log(
     run_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=1000)] = 200,
 ) -> list[dict]:
+    if not tenant.sees_all:
+        # members read the log of an upload/run they can open; the tenant-wide log is admin-only
+        if not (upload_id or run_id):
+            raise HTTPException(status_code=403, detail="filter by upload_id or run_id")
+        if upload_id:
+            load_upload(conn, tenant, upload_id)
+        if run_id:
+            load_run(conn, tenant, run_id)
     sql = (
         "SELECT id, action, actor, upload_id, run_id, params, result, created_at"
         " FROM audit_log WHERE tenant_id = %s"

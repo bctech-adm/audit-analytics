@@ -347,7 +347,15 @@ def _k11_params(p: dict) -> str:
             f"Jarang: ≤{p['contra_max_journals']} jurnal dan "
             f"≤{p.get('contra_max_share', 0.05):.1%} jurnal kedua akun"
         )
-    if cats := p.get("account_categories"):
+    if p.get("contra_rule_set") == "id-1":
+        if amap := p.get("account_map"):
+            text = f"Aturan baku standar Indonesia (id-1), {len(amap)} akun dipetakan"
+            if off := p.get("disabled_rules"):
+                text += "; dinonaktifkan: " + "; ".join(
+                    f"Dr {r['debit']} – Cr {r['credit']} ({r['reason']})" for r in off
+                )
+            parts.append(text)
+    elif cats := p.get("account_categories"):
         parts.append(
             "Aturan baku, kategori: " + "; ".join(f"{k} {', '.join(v)}" for k, v in cats.items())
         )
@@ -378,6 +386,11 @@ def _je3b(ws, findings: list[dict]) -> None:
         rules = "Tidak dipakai: kategori akun belum diisi"
     elif not s["rules_apply"]:
         rules = "Tidak dapat diuji: kategori akun tidak cocok dengan akun di GL"
+    elif s.get("unmapped_account_count"):  # absent in runs from before the account map
+        rules += (
+            f"; {s['unmapped_account_count']} dari {s['account_count']} akun belum dipetakan "
+            f"({s['unmapped_value_share']:.1%} nilai) dan tidak dinilai aturan"
+        )
     _kv(ws, 9, "Aturan baku", rules)
     _kv(ws, 10, "Catatan", "Tidak pasti = jurnal dengan beberapa akun di kedua sisi; nilai "
         "dialokasikan proporsional. Aturan baku pada jurnal tidak pasti tidak memicu K11.")  # fmt: skip

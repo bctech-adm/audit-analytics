@@ -4,9 +4,37 @@ FastAPI service `apps/api`, port 8000. JSON unless noted. Times are ISO-8601 UTC
 web, worker and the smoke script are built against this file — change it only together with all consumers.
 
 ## Auth
-Every route except `GET /health` requires header `X-API-Key: <key>`.
-Key → tenant via `tenants.api_key_hash` (sha256). Missing/unknown key → `401 {"detail": "invalid api key"}`.
-A demo tenant is seeded on startup with key `$SEED_API_KEY` (default `dev-api-key`).
+Every route except `GET /health` and `POST /auth/login` requires one of:
+- `Authorization: Bearer <token>` — a logged-in user (token from `POST /auth/login`, 12 h, revoked on logout, password reset or deactivation). Actor in `audit_log` = `user:<id>`. Expired/unknown → `401 {"detail": "session expired"}`.
+- `X-API-Key: <key>` — scripts/smoke. Key → tenant via `tenants.api_key_hash` (sha256). Actor = `api-key:<tenant>`. Unknown → `401 {"detail": "invalid api key"}`.
+
+A demo tenant is seeded on startup with key `$SEED_API_KEY` (default `dev-api-key`) and, while it has no users, an admin `$SEED_ADMIN_EMAIL` / `$SEED_ADMIN_PASSWORD` (defaults `admin@demo.local` / `admin12345`).
+`author` (workpaper) and `confirmed_by` (mapping, account map) are taken from the logged-in user; the body value is ignored. API-key callers must send them (blank → 400).
+The web never holds a key: `/api/session` stores the token in an httpOnly cookie and the proxy forwards it as Bearer.
+
+### Users
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/auth/login` | anyone | `{email, password}` → `{token, expires_at, user}`; every attempt logged `auth.login` (ok/failed) |
+| POST | `/auth/logout` | user | revokes the current token |
+| GET | `/auth/me` | user | `{id, name, role, tenant}`; API key → 401 |
+| POST | `/auth/password` | user | `{current_password, new_password}` (min 8) |
+| GET | `/users` | admin / API key | users of the tenant (no password hash) |
+| POST | `/users` | admin / API key | `{email, name, role, password}`; duplicate email → 409 |
+| PATCH | `/users/{id}` | admin / API key | any of `name, role, active, password`; admin cannot deactivate/demote self (400); deactivation/password reset revokes sessions |
+
+| GET | `/users/directory` | user | active colleagues `{id, name, role}` (no email) for picking a team |
+
+Roles: `staff, senior, manager, partner, admin`. Users are never deleted (trigger), only deactivated.
+
+### Engagement team
+Non-admin users see only engagements they are a member of; everything under such an engagement (uploads, runs, findings, exports, workpaper, account map) answers `404` to non-members, and lists leave it out. Uploads/runs without an engagement stay visible to the whole tenant. Admins and the API key see all. A non-admin must filter `GET /audit-log` by `upload_id` or `run_id` (else 403).
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/engagements/{id}/members` | members | `[{id, name, role, active, added_at, added_by}]` |
+| PUT | `/engagements/{id}/members` | admin / API key, or manager/partner on the team | `{user_ids}` replaces the team (active users of the tenant only, else 400); non-admins cannot remove themselves (400); logged `engagement.members` with added/removed |
+
+The creator of an engagement becomes its first member.
 All data is tenant-scoped: another tenant's id → `404`. Global templates (`tenant_id NULL`) are visible to all.
 
 ## Errors
@@ -48,7 +76,7 @@ Writes audit_log `template.create`.
 `Content-Disposition: attachment; filename="<code>-v<version>.xlsx"`. Built by `templates.generator.generate_xlsx`.
 
 ### `POST /uploads` → 201 `Upload`
-`multipart/form-data`: `file` (.csv or .xlsx, ≤ `MAX_UPLOAD_MB` default 50), `template_id`.
+`multipart/form-data`: `file` (.csv, .xlsx or text .pdf, ≤ `MAX_UPLOAD_MB` default 50), `template_id`.
 Server: stream file to immutable storage `$UPLOAD_DIR/<upload_id>/<sha256>.<ext>` (write-once, `0o444`),
 SHA-256 of original bytes, `mapping.layout.detect_layout` + `apply_layout`, `templates.generator.read_marker` → `source_kind`
 (`template` if marker matches the chosen template code, else `raw`), `source_signature`, detector suggestions,
@@ -81,6 +109,10 @@ Writes audit_log `upload.create` (params: filename, size, template_id; result: f
 - `journal_options`: `[{method, rule: MappingRule, journals, merged, unbalanced, unbalanced_lines}]`, best first; only while
   the mapping is open and the file lacks (some) journal numbers.
 
+### `GET /runs/{id}/results.xlsx` → 200 xlsx
+All findings of a `done` run (else 409) as flat, filterable tables: Ringkasan, Kriteria, one sheet per kind of result,
+GL lines of the flagged journals. Re-verifies the dataset hash; logged `report.export` {format: results.xlsx}.
+
 ### `POST /uploads/{id}/layout` → 200 `Upload`
 Body `{sheet, header_row?, skip?, fill_down?}`; omitted `header_row`/`skip` are detected. Status ∈ {uploaded, mapping},
 else 409; a layout that does not fit the file → 400. Resets the mapping (status `uploaded`). Logs `layout.update`.
@@ -90,14 +122,17 @@ Body:
 ```json
 {"rules": [{"source_column": "Tanggal", "target_field": "transaction_date",
             "transform": {"kind": "date", "format": "%d/%m/%Y"}}],
- "confirmed_by": "auditor@example.com"}
+ "confirmed_by": "auditor@example.com", "accept_poor_journal": false}
 ```
 `MappingRule` = `{source_column: string|null, target_field: string, transform: object}` (kinds: see Engine interfaces).
+A `journal_key` rule for `journal_no` is compared with `journal_options` (`journal_options.journal_choice`). If it leaves
+clearly more journals unbalanced than the suggested option (`unbalanced > 2 × suggested + 10`), the pre-check rejects it
+unless `accept_poor_journal: true` (the auditor read the warning).
 Server, in order (each step logged). Rules failing the pre-check → 400 + audit_log `mapping.confirm` {status: rejected}.
 Step 1 commits on its own (the confirmed decision is durable); steps 2–3 run in a second transaction. If they fail,
 audit_log `validation.run` {status: failed, error} is written, status returns to `mapping`, and the call answers 400
 (transform rejected the rules) or 500 (integrity: stored file no longer matches `file_sha256`).
-1. Persist a new `mapping_profile` + `mapping_rules` (confirmed decision) → audit_log `mapping.confirm` (params: rules, confirmed_by; result: profile_id). Set `uploads.mapping_profile_id`.
+1. Persist a new `mapping_profile` + `mapping_rules` (confirmed decision) → audit_log `mapping.confirm` (params: rules, confirmed_by, layout, journal = {method, matched, journals, unbalanced, unbalanced_lines, suggested_method, suggested_unbalanced, poor, accepted_poor} or null; result: profile_id). Set `uploads.mapping_profile_id`.
 2. Re-hash the stored file (must equal `file_sha256`) → re-read it → `mapping.transformer.transform` → `validation.validator.validate(df, fields, cross_rules)`; store all issues in `validation_results` (new `attempt`) → audit_log `validation.run` (result: counts per severity).
 3. If **no errors**: `validator.coerce` → rows → `raw_rows` (INSERT only) → `dataset_sha256 = integrity.hash_records(records)`, `row_count` → status `ingested` → audit_log `ingest` (result: row_count, dataset_sha256, file_sha256).
    If errors: status `mapping`, nothing ingested.
@@ -147,6 +182,12 @@ KKP Uji Jurnal workbook (JE-0, JE-2, JE-3, JE-3B contra accounts, JE-4 prefilled
 - `GET /engagements` → 200 list · `GET /engagements/{id}` → 200 (+ `effective_screening_params`) · `PATCH /engagements/{id}` → 200 (logged with before/after).
 - `GET /engagements/{id}/overview` → 200 `{engagement, uploads[+template_code], runs, latest_run (latest done GL run), summaries: {test_code: summary finding}}` (dashboard).
 - `POST /uploads` accepts optional form field `engagement_id`; `GET /uploads?engagement_id=`.
+
+### Account map (K11 rule set id-1)
+- `GET /engagements/{id}/account-map` → 200 `{engagement_id, gl_upload_id, accounts: [{account, name, journals, debit, credit, confirmed, suggestion: {category, confidence, source, reason}}], categories: [{key, label, group}], rules: [{debit, credit, reason, enabled, disabled_reason}], previous_engagement}`. Accounts come from the latest ingested GL of the engagement (plus confirmed accounts missing from it).
+- `PUT /engagements/{id}/account-map` `{account_map: {account: category}, disabled_rules: [{debit, credit, reason}], confirmed_by}` → 200 same shape. Stored in `screening_params` (`contra_rule_set` = `id-1`), logged `account_map.confirm` (GL upload + dataset SHA-256, previous engagement, and per account the old/new category with the suggestion shown). Unknown category, non-standard rule or empty reason → 400; blank `confirmed_by` → 422.
+- `contra_rule_set`, `account_map`, `disabled_rules` change only here: a `PATCH /engagements/{id}` that changes them, or run params (`je_risk_screening` / `contra_accounts`) that contain them → 400.
+- `previous_engagement` = same client with a confirmed map: the latest earlier period, else the nearest later one.
 
 ### Working paper (KKP JE-0/4/5/6 + sign-off)
 - `POST /engagements/{id}/workpaper` → 201 `{kind, ref, data, author}` with kind ∈ `memo` (ref `je0`), `je_test` (ref = journal no; must be a flagged journal of the latest done GL run — the server stores a `snapshot` copied from that run), `topside` (ref e.g. `TS-01`), `finding` (ref auto-numbered when omitted), `signoff` (ref ∈ prepared/senior/manager/partner/eqr; server stores `state_hash`). Unknown fields / bad tick values → 400. `data.deleted = true` retires an entry. Logged `workpaper.<kind>`.

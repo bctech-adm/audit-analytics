@@ -11,7 +11,7 @@ import psycopg
 from fastapi import FastAPI
 
 from app import db
-from app.routes import engagements, runs, templates, uploads, workpaper
+from app.routes import account_map, auth_users, engagements, runs, templates, uploads, workpaper
 
 log = logging.getLogger("audit_api")
 
@@ -37,6 +37,11 @@ async def lifespan(_app: FastAPI):
         if applied:
             log.info("applied migrations: %s", applied)
         db.seed(conn, os.environ.get("SEED_API_KEY", "dev-api-key"))
+        db.seed_admin(
+            conn,
+            os.environ.get("SEED_ADMIN_EMAIL", "admin@demo.local"),
+            os.environ.get("SEED_ADMIN_PASSWORD", "admin12345"),
+        )
     yield
 
 
@@ -53,3 +58,5 @@ app.include_router(uploads.router)
 app.include_router(runs.router)
 app.include_router(engagements.router)
 app.include_router(workpaper.router)
+app.include_router(account_map.router)
+app.include_router(auth_users.router)

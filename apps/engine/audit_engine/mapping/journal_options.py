@@ -73,3 +73,35 @@ def journal_options(df: pl.DataFrame, suggestions: list[Suggestion]) -> list[dic
             }
         )
     return sorted(options, key=lambda o: o["unbalanced_lines"])
+
+
+def is_poor(option: dict, options: list[dict]) -> bool:
+    """Clearly worse than the suggested (first) option: the grouping probably does not fit
+    the file. Same rule as isPoorOption in apps/web/src/lib/mapping.ts."""
+    return option["unbalanced"] > 2 * options[0]["unbalanced"] + 10
+
+
+def journal_choice(rules: list[dict], options: list[dict]) -> dict | None:
+    """How the chosen journal_key rule compares with the options, for the audit log.
+
+    None when journal_no is not derived. matched=False when the rule is no listed option
+    (hand-edited), so its balance is unknown here.
+    """
+    rule = next(
+        (r for r in rules if r["target_field"] == "journal_no"
+         and (r.get("transform") or {}).get("kind") == "journal_key"),
+        None,
+    )  # fmt: skip
+    if rule is None:
+        return None
+    chosen = next((o for o in options if o["rule"] == rule), None)
+    out = {
+        "method": rule["transform"].get("method"),
+        "matched": chosen is not None,
+        "suggested_method": options[0]["method"] if options else None,
+        "suggested_unbalanced": options[0]["unbalanced"] if options else None,
+        "poor": chosen is not None and is_poor(chosen, options),
+    }
+    if chosen is not None:
+        out |= {k: chosen[k] for k in ("journals", "unbalanced", "unbalanced_lines")}
+    return out

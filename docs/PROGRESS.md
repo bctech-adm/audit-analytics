@@ -1,6 +1,42 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) — F1b engagement membership:**
+- Migration 0007 `engagement_members` (no delete, `removed_at` history); `Tenant.engagement_clause` applied in `load_engagement` / `load_upload` / `load_run` (now take the Tenant, so no call site can skip it) and in the engagement/upload/run lists; non-admin audit log must be filtered by upload/run
+- `GET/PUT /engagements/{id}/members` (admin, or manager/partner on the team), `GET /users/directory`; creator auto-member
+- Web: page `/engagements/[id]/tim`, "Tim" button on the engagement dashboard
+- Fixed the two pre-existing issues (engine test formatting; account-map integration test now uses a unique client name, suite passes twice in a row)
+- Verified: API 47 integration tests on throwaway Postgres 17, twice on the same DB (new `test_engagement_membership_scopes_access`); engine 226, worker 8, web 40; make lint clean; make build + up; via :3100 admin sees 3 engagements, new staff 0, after creating 1 (auto-member), staff PUT members 403
+- Note: engagements created before F1b have no members → only admins see them; assign teams via "Tim"
+- **Next:** F2 non-owner DB role, F3 stale-run reaper, then A1 sign-off levels
+
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) — Roadmap approved + F1a users & login:**
+- `docs/ROADMAP.md` (gap vs ATLAS / CaseWare WP / Auditra), order F → A → B → C → D; D3 (ATLAS export) deferred
+- Migration 0006 `users` (no delete) + `user_sessions`; scrypt passwords; `/auth/login|logout|me|password`, `/users` (admin); seeded admin `admin@demo.local` / `admin12345` (compose env `SEED_ADMIN_*`)
+- Actor `user:<id>`; `author` / `confirmed_by` set from the logged-in user; API key still works for scripts
+- Web: `/login`, `/pengguna` (users + change password), user menu, proxy forwards httpOnly session cookie (no more `API_KEY` in web); 401 → /login; name inputs removed from KKP, account map and mapping pages
+- Verified: API 46 integration tests on throwaway Postgres 17 (new `test_users_login_roles_and_actor`); engine 226, worker 8, web 40; eslint/tsc clean; `make build` + `make up`; curl via :3100: no cookie 401, bad login 401, login → me/engagements 200, spoofed X-API-Key via web 401, logout revokes token
+
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) — guard on derived journal numbers:**
+- Cause of "8024 jurnal tidak seimbang" on the PT AHB GL: profile reuse carried `balance_run` (from a 2026-12-03 trial) onto a GL sorted per account; the web warning was not in the running image (built before `dfcddb1`)
+- `journal_options.is_poor` / `journal_choice`; `POST /uploads/{id}/mapping` rejects a poor option without `accept_poor_journal` and logs `params.journal` in `mapping.confirm`; web sends the flag
+- `je_balance`: `grouping_suspect` + hint in the summary when most derived journals are unbalanced but total Dr = Cr
+- Verified: make lint; engine 225, api 45 (integration on throwaway Postgres 17), worker 8, web 40; `make build` + `make up`, api /health 200, web 200 on :3100 with the new code
+- Done: PT AHB GL re-uploaded with `group_match` → 2 unbalanced (AUTO-04526 / AUTO-04543, one 4,082,196,000 entry on two dates)
+- Drill-down: tab Saldo lists unbalanced journals with their GL lines; new card "Anomali akun" for number/name conflicts with lines per use (`account_conflict.uses[].refs`, none above 500 lines; older runs have no refs → rerun)
+
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) — account map for contra-account rules (K11 id-1):**
+- `mapping/accounts.py` keyword suggestions; Indonesian categories + matrix `id-1` in `tests/_contra.py`; `GET/PUT /engagements/{id}/account-map`; page `/engagements/[id]/akun`; reuse from the previous engagement of the same client; disabled rules with reason in JE-3
+- Web proxy forwards PUT; params editor keeps keys it does not edit (it used to wipe them)
+- After integrity review: map keys only via the confirm endpoint (PATCH/run overrides → 400); log carries GL SHA, previous engagement, per-account decisions; prefix-category engagements stay `v1`; reuse prefers an earlier period
+- Verified: ruff + eslint + tsc clean; engine 222, api 44 (incl. integration on Postgres 17), worker 8, web 40 tests pass; smoke OK; Chrome E2E on 50k-row GL: suggestions from previous engagement accepted, kas_bank→beban_usaha disabled with reason (save without reason refused), planted Dr Pendapatan/Cr Beban and reverse flagged K11, disabled-rule journal not flagged, JE-3 prints the disabled rule
+- Open (from review, low): account_map keys are not checked against GL accounts; empty map accepted
+
+**Done (2026-12-03, branch `feat/je-testing`, uncommitted) — Excel export, PDF upload, dashboard redesign:**
+- `GET /runs/{id}/results.xlsx`; `mapping/pdf.py` (text PDFs); engagement dashboard with tabs, heatmap, cross filters
+- Verified: lint, tests, API integration, isolated Docker stack with the 30k-line GL and browser interaction (light/dark/mobile)
+- **Not verified:** PDFs of real clients (only generated ones). **Next:** try real PDFs, amounts with DB/CR suffix
+
 **Done (2026-12-03, branch `feat/je-testing`) — running balance of the client's GL (no TB available):**
 - Test `gl_running_balance`, template `general-ledger` v2 (optional Saldo Akhir), KKP sheet JE-2B, dashboard section; labelled "bukan pengganti TB"
 - Verified: lint, tests, API+worker integration; smoke + real PT AHB GL against api/worker/web run from source. Docker images built and running locally (`make build`, `make up`)

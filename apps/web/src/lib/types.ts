@@ -103,7 +103,8 @@ export interface ValidationSummary {
 export type SkipRule =
   | { kind: "repeated_header" }
   | { kind: "blank"; columns: string[] }
-  | { kind: "total"; blank_column: string };
+  | { kind: "total"; blank_column: string }
+  | { kind: "text_only"; date_column: string; columns: string[] };
 
 export interface FileLayout {
   sheet: string;
@@ -248,6 +249,7 @@ export interface ScreeningParams {
   contra_max_journals: number | null;
   contra_max_share: number;
   account_categories: Record<string, string[]>;
+  account_map?: Record<string, string>;
   priority_min_criteria: number;
 }
 
@@ -375,6 +377,10 @@ export interface ContraSummary {
   rarity_used: boolean;
   rules_used: boolean;
   rules_apply: boolean;
+  rule_set?: string; // absent in runs before the account map
+  account_count?: number;
+  unmapped_account_count?: number;
+  unmapped_value_share?: number;
   untestable: string | null;
 }
 

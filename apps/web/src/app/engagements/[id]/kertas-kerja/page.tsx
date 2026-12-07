@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ErrorBox, StatTile, StatusLine } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { useMe } from "@/lib/me";
 import { formatDay, formatInt, formatRp, formatRpShort } from "@/lib/je";
 import type {
   Attributes,
@@ -33,8 +34,6 @@ import {
   attributeResult,
   parseAmount,
   resultStatus,
-  setAuthor,
-  useAuthor,
 } from "@/lib/workpaper";
 
 type Tab = "je0" | "je4" | "je5" | "je6" | "paraf";
@@ -73,7 +72,7 @@ type SaveFn = (kind: WpKind, ref: string | null, data: object) => Promise<WpEntr
 
 export default function WorkpaperPage() {
   const { id } = useParams<{ id: string }>();
-  const author = useAuthor();
+  const me = useMe();
   const [d, setD] = useState<Data | null>(null);
   const [tab, setTab] = useState<Tab>("je4");
   const [error, setError] = useState<string | null>(null);
@@ -88,12 +87,8 @@ export default function WorkpaperPage() {
   const save: SaveFn = useCallback(
     async (kind, ref, data) => {
       setError(null);
-      if (!author.trim()) {
-        setError("Isi nama Anda dulu (dicatat sebagai pembuat setiap isian).");
-        return null;
-      }
       try {
-        const e = await postJson<WpEntry>(`/engagements/${id}/workpaper`, { kind, ref, data, author });
+        const e = await postJson<WpEntry>(`/engagements/${id}/workpaper`, { kind, ref, data });
         setD(await fetchData(id));
         return e;
       } catch (err) {
@@ -101,7 +96,7 @@ export default function WorkpaperPage() {
         return null;
       }
     },
-    [id, author],
+    [id],
   );
 
   if (!d) {
@@ -128,15 +123,7 @@ export default function WorkpaperPage() {
               Setiap simpan menjadi versi baru (riwayat tidak bisa diubah) dan tercatat di audit log.
             </p>
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <span className="font-medium">Nama Anda</span>
-            <input
-              className="input w-48"
-              value={author}
-              onChange={(e) => setAuthor(e.target.value)}
-              placeholder="mis. A. Santoso"
-            />
-          </label>
+          {me && <span className="muted text-sm">Dicatat atas nama {me.name}</span>}
         </div>
       </div>
       <ErrorBox message={error} />

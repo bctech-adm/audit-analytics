@@ -1,9 +1,11 @@
-// Runtime proxy: browser -> /api/<path> -> ${API_URL}/<path>, injecting X-API-Key.
+// Runtime proxy: browser -> /api/<path> -> ${API_URL}/<path>, forwarding the session cookie as
+// `Authorization: Bearer` (no cookie -> the API answers 401 and the page sends the user to /login).
 // Env is read per request, so the same image works in every environment.
 import type { NextRequest } from "next/server";
 import {
   PASSTHROUGH_REQUEST_HEADERS,
   PASSTHROUGH_RESPONSE_HEADERS,
+  SESSION_COOKIE,
   buildUpstreamUrl,
   pickHeaders,
 } from "@/lib/proxy";
@@ -19,7 +21,8 @@ async function proxy(req: NextRequest, ctx: Ctx): Promise<Response> {
   const { path } = await ctx.params;
   const url = buildUpstreamUrl(apiUrl, path, req.nextUrl.search);
   const headers = pickHeaders(req.headers, PASSTHROUGH_REQUEST_HEADERS);
-  headers.set("X-API-Key", process.env.API_KEY ?? "");
+  const token = req.cookies.get(SESSION_COOKIE)?.value;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
 
   let upstream: Response;
   try {
@@ -45,3 +48,4 @@ async function proxy(req: NextRequest, ctx: Ctx): Promise<Response> {
 export const GET = proxy;
 export const POST = proxy;
 export const PATCH = proxy;
+export const PUT = proxy;

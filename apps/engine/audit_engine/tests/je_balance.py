@@ -71,6 +71,13 @@ def je_balance(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
         "monthly": _monthly(work, jid, date) if date else [],
     }
     ok = abs(summary["difference"]) <= tol and unbalanced.height == 0
+    # most derived journals unbalanced while the totals agree: the grouping is the suspect
+    grouping_suspect = (
+        summary["derived_journal_count"] > 0
+        and abs(summary["difference"]) <= tol
+        and unbalanced.height * 2 > per_j.height
+    )
+    summary["grouping_suspect"] = grouping_suspect
     findings = [
         Finding(
             severity=Severity.INFO if ok else Severity.ERROR,
@@ -79,6 +86,12 @@ def je_balance(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
                 if ok
                 else f"Periksa: selisih Dr/Cr {summary['difference']:,.2f}, "
                 f"{unbalanced.height} jurnal tidak seimbang"
+                + (
+                    " – total Dr = Cr, kemungkinan cara pembentukan nomor jurnal (AUTO-…) "
+                    "tidak cocok dengan susunan file; periksa pilihan pemetaan No Jurnal"
+                    if grouping_suspect
+                    else ""
+                )
             ),
             data=summary,
         )

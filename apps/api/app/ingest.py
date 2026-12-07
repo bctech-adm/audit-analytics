@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+import polars as pl
 import psycopg
 from audit_engine.integrity.hashing import hash_file, hash_records
 from audit_engine.mapping.layout import ReadResult, apply_layout
@@ -56,6 +57,22 @@ def excluded_summary(excluded: list[dict]) -> dict:
         "count": len(excluded),
         "by_reason": dict(Counter(e["reason"] for e in excluded)),
         "rows": [e["row"] for e in excluded],
+    }
+
+
+def _pdf_totals(canon: pl.DataFrame, fields: list[dict]) -> dict:
+    """Warning with the extracted totals: a PDF has no cells, so they must be agreed by hand."""
+    totals = [
+        f"{f['label']} {canon[f['key']].cast(pl.Float64, strict=False).sum():,.2f}"
+        for f in fields
+        if f["data_type"] == "currency" and f["key"] in canon.columns and f["key"] != "balance"
+    ]
+    return {
+        "row_index": None,
+        "field": "file",
+        "severity": "warning",
+        "message": f"Data diekstrak dari PDF: {canon.height} baris, total {'; '.join(totals)}. "
+        "Cocokkan dengan jumlah baris dan total di dokumen asli.",
     }
 
 
@@ -162,6 +179,7 @@ def run_mapping(
     rules: list[dict],
     confirmed_by: str,
     actor: str,
+    journal: dict | None = None,
 ) -> dict:
     """Steps 1-3 of POST /uploads/{id}/mapping.
 
@@ -223,7 +241,12 @@ def run_mapping(
             actor=actor,
             tenant_id=tenant_id,
             upload_id=upload_id,
-            params={"rules": rules, "confirmed_by": confirmed_by, "layout": upload["layout"]},
+            params={
+                "rules": rules,
+                "confirmed_by": confirmed_by,
+                "layout": upload["layout"],
+                "journal": journal,  # chosen journal_key option vs the suggested one
+            },
             result={"profile_id": str(profile_id)},
         )
 
@@ -317,6 +340,8 @@ def _validate_and_ingest(
                             f" {AUTO_PREFIX}… dibentuk sistem sesuai pemetaan",
                         }
                     )
+        if path.suffix.lower() == ".pdf":
+            issues.append(_pdf_totals(canon, fields))
         # Attempts are counted from the log: a clean attempt leaves no validation_results.
         attempt = conn.execute(
             "SELECT count(*) + 1 AS a FROM audit_log"

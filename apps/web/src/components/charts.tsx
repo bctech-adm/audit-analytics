@@ -6,38 +6,78 @@ import { useState } from "react";
 import { formatInt, formatMonth, formatRp, formatRpShort, niceMax } from "@/lib/je";
 import type { CriterionResult, MonthPoint } from "@/lib/types";
 
-const H = 190;
-const PAD = { top: 12, right: 8, bottom: 24, left: 64 };
+const H = 300;
+const PAD = { top: 24, right: 8, bottom: 24, left: 64 };
 
-/** Monthly posting volume (total debit) as columns. */
-export function MonthlyColumns({ data }: { data: MonthPoint[] }) {
+type Metric = "debit" | "journals" | "flagged";
+const METRICS: [Metric, string][] = [
+  ["debit", "Nilai debit"],
+  ["journals", "Jumlah jurnal"],
+  ["flagged", "Jurnal berisiko"],
+];
+
+/** One measure per posting month as columns; click a month to open its journals. */
+export function MonthlyColumns({
+  data,
+  flagged,
+  onSelect,
+}: {
+  data: MonthPoint[];
+  flagged: Map<string, number>;
+  onSelect: (month: string) => void;
+}) {
+  const [metric, setMetric] = useState<Metric>("debit");
   const [hover, setHover] = useState<number | null>(null);
   if (data.length === 0) return <p className="muted text-sm">Tidak ada data tanggal posting.</p>;
 
-  const W = Math.max(360, data.length * 44 + PAD.left + PAD.right);
+  const value = (d: MonthPoint) => (metric === "flagged" ? (flagged.get(d.month) ?? 0) : d[metric]);
+  const show = (v: number) => (metric === "debit" ? formatRpShort(v) : formatInt(v));
+  const W = Math.max(480, data.length * 48 + PAD.left + PAD.right);
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
-  const max = niceMax(Math.max(...data.map((d) => d.debit)));
+  const top1 = Math.max(...data.map(value));
+  const max = niceMax(top1) || 1;
   const band = plotW / data.length;
   const barW = Math.min(24, band * 0.6);
   const y = (v: number) => PAD.top + plotH - (v / max) * plotH;
-  const ticks = [0, max / 2, max];
   const hovered = hover === null ? null : data[hover];
 
   return (
-    <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Total debit per bulan posting">
-        {ticks.map((t) => (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="h2 mb-0">{METRICS.find(([k]) => k === metric)![1]} per bulan posting</h2>
+        <div className="flex gap-1" role="group" aria-label="Ukuran grafik">
+          {METRICS.map(([k, label]) => (
+            <button key={k} className={`chip ${metric === k ? "chip-on" : ""}`} aria-pressed={metric === k} onClick={() => setMetric(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="muted min-h-8 text-xs" aria-hidden>
+        {hovered ? (
+          <>
+            <b className="text-foreground">{show(value(hovered))}</b> · {formatMonth(hovered.month)} · debit{" "}
+            {formatRp(hovered.debit)} · {formatInt(hovered.journals)} jurnal, {formatInt(flagged.get(hovered.month) ?? 0)}{" "}
+            berisiko
+          </>
+        ) : (
+          "Arahkan kursor untuk rincian; klik bulan untuk membuka jurnal berisikonya."
+        )}
+      </p>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="group" aria-label="Grafik per bulan posting">
+        {[0, max / 2, max].map((t) => (
           <g key={t}>
             <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke="var(--grid)" />
             <text x={PAD.left - 6} y={y(t) + 4} textAnchor="end" fontSize="10" fill="var(--muted)">
-              {formatRpShort(t)}
+              {show(t)}
             </text>
           </g>
         ))}
         {data.map((d, i) => {
+          const v = value(d);
           const x = PAD.left + i * band + (band - barW) / 2;
-          const top = y(d.debit);
+          const top = y(v);
           const h = Math.max(0, PAD.top + plotH - top);
           const r = Math.min(4, h);
           // rounded data-end (top), square at the baseline
@@ -45,6 +85,11 @@ export function MonthlyColumns({ data }: { data: MonthPoint[] }) {
           return (
             <g key={d.month}>
               <path d={path} fill="var(--series)" opacity={hover === null || hover === i ? 1 : 0.45} />
+              {v === top1 && v > 0 && (
+                <text x={x + barW / 2} y={top - 6} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--foreground)">
+                  {show(v)}
+                </text>
+              )}
               <text x={x + barW / 2} y={H - 8} textAnchor="middle" fontSize="10" fill="var(--muted)">
                 {formatMonth(d.month)}
               </text>
@@ -52,29 +97,27 @@ export function MonthlyColumns({ data }: { data: MonthPoint[] }) {
                 x={PAD.left + i * band}
                 y={PAD.top}
                 width={band}
-                height={plotH}
+                height={plotH + PAD.bottom}
                 fill="transparent"
+                className="cursor-pointer"
+                role="button"
+                tabIndex={0}
+                aria-label={`${formatMonth(d.month)}: debit ${formatRp(d.debit)}, ${d.journals} jurnal, ${flagged.get(d.month) ?? 0} berisiko`}
                 onMouseEnter={() => setHover(i)}
                 onMouseLeave={() => setHover(null)}
-              >
-                <title>{`${formatMonth(d.month)}: ${formatRp(d.debit)}`}</title>
-              </rect>
+                onFocus={() => setHover(i)}
+                onBlur={() => setHover(null)}
+                onClick={() => onSelect(d.month)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  onSelect(d.month);
+                }}
+              />
             </g>
           );
         })}
       </svg>
-      {hovered && (
-        <div
-          className="pointer-events-none absolute top-0 rounded-md border border-black/10 bg-background px-2 py-1 text-xs shadow-sm dark:border-white/20"
-          style={{ left: `${(((hover ?? 0) + 0.5) * band + PAD.left) / W * 100}%`, transform: "translateX(-50%)" }}
-        >
-          <div className="font-medium">{formatMonth(hovered.month)}</div>
-          <div className="tabular-nums">Debit {formatRp(hovered.debit)}</div>
-          <div className="muted tabular-nums">
-            {formatInt(hovered.journals)} jurnal · {formatInt(hovered.lines)} baris
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -103,7 +146,7 @@ export function CriteriaBars({
               onClick={() => onSelect(on ? null : c.code)}
               title={c.used ? `${c.code}: ${c.journal_count} jurnal, nilai baris ${formatRp(c.line_value)}` : c.untestable ? `${c.code} tidak dapat diuji: ${c.untestable}` : `${c.code} tidak dipakai (parameter belum diisi)`}
               className={`grid w-full grid-cols-[2.5rem_minmax(0,14rem)_1fr] items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm ${
-                on ? "bg-blue-50 dark:bg-blue-950" : "hover:bg-black/5 dark:hover:bg-white/10"
+                on ? "bg-selected" : "hover:bg-hover"
               } disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent`}
             >
               <span className="font-mono text-xs font-semibold">{c.code}</span>

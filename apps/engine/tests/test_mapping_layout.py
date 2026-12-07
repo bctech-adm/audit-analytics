@@ -5,7 +5,7 @@ import pytest
 from openpyxl import Workbook
 
 from audit_engine.mapping.detector import suggest
-from audit_engine.mapping.journal_options import journal_options
+from audit_engine.mapping.journal_options import is_poor, journal_choice, journal_options
 from audit_engine.mapping.layout import apply_layout, detect_layout
 from audit_engine.mapping.reader import read_grid, read_grids
 from audit_engine.mapping.transformer import transform
@@ -95,6 +95,33 @@ def test_mixed_dates_numbers_and_journal_options(tmp_path):
     out = transform(r.df, [best["rule"], rule])
     assert out["journal_no"].to_list() == ["AUTO-00001", "AUTO-00002", "AUTO-00001", "AUTO-00002"]
     assert out["posting_date"].to_list() == ["2024-01-03", "2024-01-25", "2024-01-03", "2024-01-25"]
+
+
+def test_journal_choice_compares_with_suggested(tmp_path):
+    _, r = read(xlsx(tmp_path, {"GL": LEDGER}), GL)
+    options = journal_options(r.df, suggest(r.df.columns, r.df.to_dicts(), GL))
+    other = {"source_column": "DEBIT", "target_field": "debit", "transform": {"kind": "number"}}
+    assert journal_choice([other], options) is None
+    run = next(o for o in options if o["method"] == "balance_run")
+    choice = journal_choice([other, run["rule"]], options)
+    assert choice == {
+        "method": "balance_run",
+        "matched": True,
+        "suggested_method": "group",
+        "suggested_unbalanced": 0,
+        "poor": False,  # 4 unbalanced: within the 2x + 10 margin
+        "journals": run["journals"],
+        "unbalanced": 4,
+        "unbalanced_lines": 4,
+    }
+    edited = {**run["rule"], "transform": {**run["rule"]["transform"], "date_format": "%Y"}}
+    choice = journal_choice([edited], options)
+    assert (choice["matched"], choice["poor"]) == (False, False) and "unbalanced" not in choice
+
+
+def test_is_poor_margin():
+    options = [{"unbalanced": 2}, {"unbalanced": 14}, {"unbalanced": 15}, {"unbalanced": 8024}]
+    assert [is_poor(o, options) for o in options] == [False, False, True, True]
 
 
 def test_csv_titles_semicolon_and_fill_down(tmp_path):

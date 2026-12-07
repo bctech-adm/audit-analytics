@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app import db
-from app.auth import Conn, CurrentTenant
+from app.auth import Conn, CurrentTenant, Tenant
 
 router = APIRouter()
 
@@ -57,23 +57,32 @@ def check_screening_params(params: dict) -> None:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
+# Set only by the confirmed account map (PUT /engagements/{id}/account-map, logged).
+MAP_KEYS = ("contra_rule_set", "account_map", "disabled_rules")
+
+
 def screening_params(eng: dict) -> dict:
     """je_risk_screening params derived from the engagement (explicit overrides win). Pure."""
     pe: date = eng["period_end"]
     pm = eng["performance_materiality"]
+    sp = eng["screening_params"] or {}
+    legacy = bool(sp.get("account_categories")) and not sp.get("account_map")
     base = {
         "window_start": (pe - timedelta(days=WINDOW_BEFORE_DAYS)).isoformat(),
         "window_end": (pe + timedelta(days=WINDOW_AFTER_DAYS)).isoformat(),
         "performance_materiality": float(pm) if pm is not None else None,
         "contra_max_journals": CONTRA_MAX_JOURNALS,
+        # account map + Indonesian matrix (account_map.py); v1 prefixes until a map is confirmed
+        "contra_rule_set": "v1" if legacy else "id-1",
     }
-    return {**base, **(eng["screening_params"] or {})}
+    return {**base, **sp}
 
 
-def load_engagement(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
+def load_engagement(conn: psycopg.Connection, tenant: Tenant, engagement_id) -> dict:
+    member, args = tenant.engagement_clause("id")
     row = conn.execute(
-        f"SELECT {COLS} FROM engagements WHERE id = %s AND tenant_id = %s",
-        (engagement_id, tenant_id),
+        f"SELECT {COLS} FROM engagements WHERE id = %s AND tenant_id = %s{member}",
+        (engagement_id, tenant.id, *args),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="engagement not found")
@@ -129,20 +138,96 @@ def create_engagement(body: EngagementIn, conn: Conn, tenant: CurrentTenant) -> 
             params=values,
             result={"engagement_id": str(eid)},
         )
-    return _public(load_engagement(conn, tenant.id, eid))
+        if tenant.user_id:  # the creator is the first team member
+            conn.execute(
+                "INSERT INTO engagement_members (engagement_id, user_id, added_by)"
+                " VALUES (%s,%s,%s)",
+                (eid, tenant.user_id, tenant.actor),
+            )
+    return _public(load_engagement(conn, tenant, eid))
+
+
+MEMBER_MANAGERS = ("manager", "partner", "admin")
+
+
+class MembersIn(BaseModel):
+    user_ids: list[uuid.UUID]
+
+
+def load_members(conn: psycopg.Connection, engagement_id) -> list[dict]:
+    return conn.execute(
+        "SELECT u.id, u.name, u.role, u.active, m.added_at, m.added_by"
+        " FROM engagement_members m JOIN users u ON u.id = m.user_id"
+        " WHERE m.engagement_id = %s AND m.removed_at IS NULL ORDER BY u.name",
+        (engagement_id,),
+    ).fetchall()
+
+
+@router.get("/engagements/{engagement_id}/members")
+def get_members(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> list[dict]:
+    load_engagement(conn, tenant, engagement_id)
+    return load_members(conn, engagement_id)
+
+
+@router.put("/engagements/{engagement_id}/members")
+def put_members(
+    engagement_id: uuid.UUID, body: MembersIn, conn: Conn, tenant: CurrentTenant
+) -> list[dict]:
+    """Replace the team. Allowed for admins / API key and for managers or partners on the team."""
+    load_engagement(conn, tenant, engagement_id)
+    if tenant.user_id and tenant.role not in MEMBER_MANAGERS:
+        raise HTTPException(status_code=403, detail="hanya manajer, partner, atau admin")
+    wanted = set(body.user_ids)
+    valid = {
+        r["id"]
+        for r in conn.execute(
+            "SELECT id FROM users WHERE tenant_id = %s AND active AND id = ANY(%s)",
+            (tenant.id, list(wanted)),
+        )
+    }
+    if wanted - valid:
+        raise HTTPException(status_code=400, detail="unknown or inactive user")
+    if tenant.user_id and not tenant.sees_all and tenant.user_id not in wanted:
+        raise HTTPException(status_code=400, detail="tidak dapat mengeluarkan diri sendiri")
+    with conn.transaction():
+        conn.execute("SELECT 1 FROM engagements WHERE id = %s FOR UPDATE", (engagement_id,))
+        current = {m["id"] for m in load_members(conn, engagement_id)}
+        added, removed = wanted - current, current - wanted
+        for uid in added:
+            conn.execute(
+                "INSERT INTO engagement_members (engagement_id, user_id, added_by)"
+                " VALUES (%s,%s,%s)",
+                (engagement_id, uid, tenant.actor),
+            )
+        if removed:
+            conn.execute(
+                "UPDATE engagement_members SET removed_at = now() WHERE engagement_id = %s"
+                " AND user_id = ANY(%s) AND removed_at IS NULL",
+                (engagement_id, list(removed)),
+            )
+        db.log_action(
+            conn,
+            action="engagement.members",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            params={"engagement_id": str(engagement_id)},
+            result={"added": sorted(map(str, added)), "removed": sorted(map(str, removed))},
+        )
+    return load_members(conn, engagement_id)
 
 
 @router.get("/engagements")
 def list_engagements(conn: Conn, tenant: CurrentTenant) -> list[dict]:
+    member, args = tenant.engagement_clause("id")
     return conn.execute(
-        f"SELECT {COLS} FROM engagements WHERE tenant_id = %s ORDER BY created_at DESC, id",
-        (tenant.id,),
+        f"SELECT {COLS} FROM engagements WHERE tenant_id = %s{member} ORDER BY created_at DESC, id",
+        (tenant.id, *args),
     ).fetchall()
 
 
 @router.get("/engagements/{engagement_id}")
 def get_engagement(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
-    return _public(load_engagement(conn, tenant.id, engagement_id))
+    return _public(load_engagement(conn, tenant, engagement_id))
 
 
 @router.patch("/engagements/{engagement_id}")
@@ -150,9 +235,11 @@ def update_engagement(
     engagement_id: uuid.UUID, body: EngagementPatch, conn: Conn, tenant: CurrentTenant
 ) -> dict:
     changes = body.model_dump(exclude_unset=True)
+    new_sp = changes.get("screening_params") or {}
     if "screening_params" in changes:
-        check_screening_params(changes["screening_params"] or {})
+        check_screening_params(new_sp)
         changes["screening_params"] = Jsonb(changes["screening_params"] or {})
+    load_engagement(conn, tenant, engagement_id)  # 404 unless visible to the caller
     with conn.transaction():
         before = conn.execute(
             f"SELECT {COLS} FROM engagements WHERE id = %s AND tenant_id = %s FOR UPDATE",
@@ -160,6 +247,12 @@ def update_engagement(
         ).fetchone()
         if not before:
             raise HTTPException(status_code=404, detail="engagement not found")
+        old_sp = before["screening_params"] or {}
+        if "screening_params" in changes and any(old_sp.get(k) != new_sp.get(k) for k in MAP_KEYS):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{', '.join(MAP_KEYS)} change only via PUT /engagements/{{id}}/account-map",
+            )
         if changes:
             sets = ", ".join(f"{k} = %s" for k in changes)
             try:
@@ -169,7 +262,7 @@ def update_engagement(
                 )
             except psycopg.errors.CheckViolation as e:
                 raise HTTPException(status_code=400, detail="period_end before period_start") from e
-        after = load_engagement(conn, tenant.id, engagement_id)
+        after = load_engagement(conn, tenant, engagement_id)
         db.log_action(
             conn,
             action="engagement.update",
@@ -188,7 +281,7 @@ def update_engagement(
 def engagement_overview(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
     """Engagement + its uploads + the latest finished general-ledger run with the
     summary finding of each test (dashboard data, docs/API.md)."""
-    eng = _public(load_engagement(conn, tenant.id, engagement_id))
+    eng = _public(load_engagement(conn, tenant, engagement_id))
     uploads = conn.execute(
         "SELECT u.id, u.filename, t.code AS template_code, t.name AS template_name, u.status,"
         " u.row_count, u.file_sha256, u.dataset_sha256, u.created_at"

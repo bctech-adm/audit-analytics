@@ -13,6 +13,8 @@ from pathlib import Path
 
 import polars as pl
 
+from audit_engine.mapping.pdf import read_pdf_grid
+
 
 def _cell_to_str(value: object) -> str | None:
     """Convert one raw cell to str; blank -> None."""
@@ -67,7 +69,7 @@ def _read_xlsx_rows(path: Path) -> Grid:
 def read_grids(path: str | Path) -> tuple[dict[str, Grid], str | None]:
     """({sheet name: raw grid}, csv delimiter) for layout detection (mapping.layout).
 
-    XLSX: all visible sheets, delimiter None. CSV: one grid named "", delimiter = the most
+    XLSX: all visible sheets, delimiter None. PDF: one grid named "" (mapping.pdf). CSV: one grid named "", delimiter = the most
     frequent of ',' ';' tab over the first 60 lines (titles above the header carry none).
     """
     p = Path(path)
@@ -79,6 +81,8 @@ def read_grids(path: str | Path) -> tuple[dict[str, Grid], str | None]:
         semi = any(ln.count(";") >= 2 for ln in head.splitlines())
         delimiter = ";" if semi else max(",\t", key=head.count)
         return {"": _csv_rows(text, delimiter)}, delimiter
+    if ext == ".pdf":
+        return {"": read_pdf_grid(p)}, None
     if ext != ".xlsx":
         raise ValueError(f"unsupported file extension: {ext or '(none)'}")
     from openpyxl import load_workbook

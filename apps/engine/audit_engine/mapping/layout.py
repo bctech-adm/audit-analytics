@@ -16,6 +16,10 @@ SkipRule:
     {"kind": "blank", "columns": [...]}          all listed columns are blank
     {"kind": "total", "blank_column": "Tanggal"} that column is blank and some cell starts
                                                  with total/jumlah/saldo awal/saldo akhir/...
+                                                 (or the column itself starts with such a word)
+    {"kind": "text_only", "date_column": ..., "columns": [...]}
+                                                 no date in the date column and all listed
+                                                 columns blank (PDF page titles and footers)
 """
 
 from __future__ import annotations
@@ -34,6 +38,9 @@ _TOTAL = re.compile(
     r"|(opening|beginning|closing|ending)\s+balance)\b",
     re.IGNORECASE,
 )
+
+
+_DATE_LIKE = re.compile(r"\s*\d{1,4}[-/. ](\d{1,2}|[A-Za-z]{3,9})\b")
 
 
 @dataclass
@@ -62,7 +69,9 @@ def _best_header(grid: Grid, fields: list[dict]) -> tuple[float, int | None]:
     return best, at
 
 
-def suggest_skip(suggestions: list[Suggestion], fields: list[dict]) -> list[dict]:
+def suggest_skip(
+    suggestions: list[Suggestion], fields: list[dict], pdf: bool = False
+) -> list[dict]:
     """Skip rules derived from the suggested column mapping."""
     types = {f["key"]: f["data_type"] for f in fields}
     money: list[str] = []
@@ -85,6 +94,8 @@ def suggest_skip(suggestions: list[Suggestion], fields: list[dict]) -> list[dict
     anchor = dates[0] if dates else account
     if anchor:
         rules.append({"kind": "total", "blank_column": anchor})
+    if pdf and money and dates:
+        rules.append({"kind": "text_only", "date_column": dates[0], "columns": money})
     return rules
 
 
@@ -94,6 +105,7 @@ def detect_layout(
     fields: list[dict],
     sheet: str | None = None,
     header_row: int | None = None,
+    pdf: bool = False,
 ) -> dict:
     """Suggest the layout: sheet + row whose cells best match the template fields.
 
@@ -120,7 +132,8 @@ def detect_layout(
         "fill_down": [],
     }
     df = apply_layout(grids[best], layout).df
-    layout["skip"] = suggest_skip(suggest(df.columns, df.head(200).to_dicts(), fields), fields)
+    suggestions = suggest(df.columns, df.head(200).to_dicts(), fields)
+    layout["skip"] = suggest_skip(suggestions, fields, pdf)
     return layout
 
 
@@ -146,6 +159,9 @@ def apply_layout(grid: Grid, layout: dict) -> ReadResult:
             skip.append((kind, [pos(c) for c in rule["columns"]]))
         elif kind == "total":
             skip.append((kind, [pos(rule.get("blank_column"))]))
+        elif kind == "text_only" and rule.get("columns"):
+            cells = [pos(rule.get("date_column")), *(pos(c) for c in rule["columns"])]
+            skip.append((kind, cells))
         else:
             raise ValueError(f"invalid skip rule: {rule}")
 
@@ -153,10 +169,19 @@ def apply_layout(grid: Grid, layout: dict) -> ReadResult:
         for kind, cells in skip:
             if kind == "repeated_header":
                 hit = [c for c in row if c is not None] == header
+            elif kind == "total":
+                anchor = row[cells[0]]
+                hit = (
+                    any(c and _TOTAL.match(c) for c in row)
+                    if anchor is None
+                    else bool(_TOTAL.match(anchor))
+                )
+            elif kind == "text_only":
+                hit = not _DATE_LIKE.match(row[cells[0]] or "") and all(
+                    row[i] is None for i in cells[1:]
+                )
             else:
                 hit = all(row[i] is None for i in cells)
-                if kind == "total":
-                    hit = hit and any(c and _TOTAL.match(c) for c in row)
             if hit:
                 return kind
         return None

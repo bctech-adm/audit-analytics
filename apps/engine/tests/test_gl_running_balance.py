@@ -87,6 +87,23 @@ def test_miscoded_account_number_is_a_conflict_not_a_break():
         ("account", "2101"),
         ("name", "Kas"),
     }
+    # each use carries its lines for the drill-down
+    by_account = next(c for c in conflicts if c.data["by"] == "account")
+    assert [(u["value"], u["refs"]) for u in by_account.data["uses"]] == [
+        ("Kas", [1]),
+        ("Utang", [4]),
+    ]
+    assert by_account.row_refs == [1, 4]
+
+
+def test_conflict_does_not_list_the_lines_of_a_large_use(monkeypatch):
+    import audit_engine.tests.gl_running_balance as mod
+
+    monkeypatch.setattr(mod, "REF_CAP", 2)
+    _, _, conflicts = run([*KAS, ("1101", "Bank", 0.0, 1.0, 0.0)])
+    uses = {u["value"]: u for u in conflicts[0].data["uses"]}
+    assert (uses["Kas"]["lines"], uses["Kas"]["refs"], uses["Bank"]["refs"]) == (4, [], [4])
+    assert conflicts[0].row_refs == [4]
 
 
 def test_blank_balances():

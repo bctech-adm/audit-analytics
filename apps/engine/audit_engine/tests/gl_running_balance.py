@@ -185,12 +185,18 @@ def gl_running_balance(df: pl.DataFrame, roles: dict, params: dict) -> list[Find
     ]
 
 
+REF_CAP = 500  # a use with more lines is the account's normal use: its lines are not listed
+
+
 def _conflicts(work: pl.DataFrame) -> list[Finding]:
-    """Account numbers used with several names, and names used with several numbers."""
+    """Account numbers used with several names, and names used with several numbers.
+
+    data.uses[i].refs: the lines of that use (none above REF_CAP lines); row_refs: all of them.
+    """
     pairs = (
         work.drop_nulls(["account", "name"])
         .group_by(["account", "name"], maintain_order=True)
-        .agg(pl.len().alias("lines"))
+        .agg(pl.len().alias("lines"), pl.col("__ref").alias("refs"))
     )
     out = []
     for by, other, label in (
@@ -200,12 +206,16 @@ def _conflicts(work: pl.DataFrame) -> list[Finding]:
         for (key,), grp in pairs.group_by([by], maintain_order=True):
             if grp.height < 2:
                 continue
-            uses = [{"value": v, "lines": n} for v, n in grp.select(other, "lines").rows()]
+            uses = [
+                {"value": v, "lines": n, "refs": [int(i) for i in r] if n <= REF_CAP else []}
+                for v, n, r in grp.select(other, "lines", "refs").rows()
+            ]
             listed = ", ".join(f"{u['value']} ({u['lines']} baris)" for u in uses)
             out.append(
                 Finding(
                     severity=Severity.WARNING,
                     summary=f"{label.format(key)}: {listed}",
+                    row_refs=sorted(i for u in uses for i in u["refs"]),
                     data={"kind": "account_conflict", "by": by, "key": key, "uses": uses},
                 )
             )

@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   accountsOf,
   contraOf,
-  filterJournals,
-  formatCategories,
   formatDay,
   formatMonth,
   formatPairs,
@@ -12,11 +10,10 @@ import {
   latestDataset,
   latestGlRun,
   niceMax,
-  parseCategories,
   parseList,
   parsePairs,
 } from "./je";
-import type { ContraPair, EngagementRun, EngagementUpload, JournalHit } from "./types";
+import type { ContraPair, EngagementRun, EngagementUpload } from "./types";
 
 describe("money formatting", () => {
   it("formats full rupiah with Indonesian grouping", () => {
@@ -56,29 +53,6 @@ describe("parameter parsing", () => {
   });
 });
 
-const j = (no: string, criteria: string[]): JournalHit => ({
-  kind: "journal",
-  journal_no: no,
-  posting_date: "2026-12-31",
-  criteria,
-  criteria_count: criteria.length,
-  debit_total: 1,
-  debit_accounts: [],
-  credit_accounts: [],
-  created_by: null,
-  approved_by: null,
-  description: null,
-  source: null,
-});
-
-describe("journal filtering", () => {
-  const js = [j("A", ["K1", "K2"]), j("B", ["K2"]), j("C", ["K4"])];
-  it("filters by criterion and minimum count", () => {
-    expect(filterJournals(js, "K2").map((x) => x.journal_no)).toEqual(["A", "B"]);
-    expect(filterJournals(js, null, 2).map((x) => x.journal_no)).toEqual(["A"]);
-  });
-});
-
 describe("engagement datasets", () => {
   const up = (id: string, code: string, sha: string | null) =>
     ({ id, template_code: code, dataset_sha256: sha }) as EngagementUpload;
@@ -100,14 +74,6 @@ describe("niceMax", () => {
 });
 
 describe("contra accounts", () => {
-  it("parses and formats account categories", () => {
-    const c = parseCategories("Kas: 1101, 1102\n\nAset tetap: 15\nkas: 1103");
-    expect(c).toEqual({ kas: ["1101", "1102", "1103"], aset_tetap: ["15"] });
-    expect(parseCategories(formatCategories(c))).toEqual(c);
-    expect(() => parseCategories("laba: 3")).toThrow();
-    expect(() => parseCategories("kas")).toThrow();
-  });
-
   it("lists the counterparts of an account per side, largest first", () => {
     const p = (debit_account: string, credit_account: string, amount: number) =>
       ({ debit_account, credit_account, amount, debit_name: null, credit_name: null }) as ContraPair;

@@ -87,6 +87,20 @@ def test_je_balance_flags_unbalanced_journal():
     assert findings[1].row_refs == [0, 1]
 
 
+def test_je_balance_points_at_grouping_when_derived_journals_fail():
+    # totals agree but every derived journal is one-sided: the grouping is the suspect
+    df = gl().with_columns(
+        ("AUTO-" + pl.col("row_index").cast(pl.Utf8).str.zfill(5)).alias("journal_no")
+    )
+    s = je_balance(df, GL_ROLES, {})[0]
+    assert s.data["grouping_suspect"] and "pembentukan nomor jurnal" in s.summary
+    # client numbers: same imbalance is a data finding, no hint
+    assert not je_balance(gl().with_columns(
+        pl.col("row_index").cast(pl.Utf8).alias("journal_no")), GL_ROLES, {}
+    )[0].data["grouping_suspect"]  # fmt: skip
+    assert not je_balance(gl(), GL_ROLES, {})[0].data["grouping_suspect"]
+
+
 def test_screening_matches_kkp_je3():
     findings = je_risk_screening(gl(), GL_ROLES, KKP_PARAMS)
     s = findings[0].data

@@ -11,6 +11,8 @@ import polars as pl
 
 from audit_engine.tests._util import with_ref
 
+# Rule set "v1": prefix categories (account_categories). Kept unchanged so that runs recorded
+# with it re-export with the same flags.
 CATEGORIES = [
     "kas",
     "piutang",
@@ -36,10 +38,64 @@ RULES = {
     ("ekuitas", "pendapatan"): "Setoran/ekuitas diakui pendapatan",
 }
 
+# Rule set "id-1": categories of a typical Indonesian chart of accounts, assigned per account
+# (account_map, confirmed by the auditor) -> (label, group)
+ID_CATEGORIES: dict[str, tuple[str, str]] = {
+    "kas_bank": ("Kas & bank", "Aset"),
+    "piutang_usaha": ("Piutang usaha", "Aset"),
+    "piutang_lain": ("Piutang lain", "Aset"),
+    "persediaan": ("Persediaan", "Aset"),
+    "dibayar_dimuka": ("Uang muka & dibayar di muka", "Aset"),
+    "aset_tetap": ("Aset tetap", "Aset"),
+    "akumulasi_penyusutan": ("Akumulasi penyusutan", "Aset"),
+    "aset_lain": ("Aset lain", "Aset"),
+    "utang_usaha": ("Utang usaha", "Kewajiban"),
+    "utang_pajak": ("Utang pajak", "Kewajiban"),
+    "diterima_dimuka": ("Pendapatan diterima di muka / uang muka pelanggan", "Kewajiban"),
+    "utang_lain": ("Utang lain (akrual, bank, pinjaman)", "Kewajiban"),
+    "modal": ("Modal", "Ekuitas"),
+    "laba_ditahan": ("Laba ditahan", "Ekuitas"),
+    "pendapatan_usaha": ("Pendapatan usaha", "Laba rugi"),
+    "hpp": ("Harga pokok penjualan", "Laba rugi"),
+    "beban_usaha": ("Beban usaha", "Laba rugi"),
+    "pendapatan_lain": ("Pendapatan lain", "Laba rugi"),
+    "beban_lain": ("Beban lain", "Laba rugi"),
+    "beban_pajak": ("Beban pajak penghasilan", "Laba rugi"),
+}
+
+# Frozen: runs pin only the set name. Any change to ID_CATEGORIES/ID_RULES is a new set (id-2),
+# otherwise re-running a stored run would flag differently.
+ID_RULES: dict[tuple[str, str], str] = {
+    ("pendapatan_usaha", "beban_usaha"): "Pendapatan dan beban saling hapus",
+    ("pendapatan_usaha", "hpp"): "Pendapatan dan beban saling hapus",
+    ("beban_usaha", "pendapatan_usaha"): "Gross-up pendapatan",
+    ("hpp", "pendapatan_usaha"): "Gross-up pendapatan",
+    ("kas_bank", "beban_usaha"): "Penerimaan kas dikreditkan ke beban",
+    ("kas_bank", "hpp"): "Penerimaan kas dikreditkan ke beban",
+    ("pendapatan_usaha", "kas_bank"): "Pengeluaran kas lewat pendapatan",
+    ("piutang_usaha", "beban_usaha"): "Piutang dicatat lawan beban",
+    ("aset_tetap", "beban_usaha"): "Kapitalisasi beban",
+    ("akumulasi_penyusutan", "beban_usaha"): "Pembalikan penyusutan",
+    ("persediaan", "pendapatan_usaha"): "Pendapatan tanpa kas/piutang",
+    ("aset_tetap", "pendapatan_usaha"): "Pendapatan tanpa kas/piutang",
+    ("akumulasi_penyusutan", "pendapatan_usaha"): "Pendapatan tanpa kas/piutang",
+    ("utang_usaha", "pendapatan_usaha"): "Utang dihapus ke pendapatan",
+    ("utang_pajak", "pendapatan_usaha"): "Utang dihapus ke pendapatan",
+    ("modal", "pendapatan_usaha"): "Setoran modal diakui pendapatan",
+    ("beban_usaha", "modal"): "Beban langsung ke ekuitas",
+    ("beban_usaha", "laba_ditahan"): "Beban langsung ke ekuitas",
+    ("hpp", "modal"): "Beban langsung ke ekuitas",
+    ("hpp", "laba_ditahan"): "Beban langsung ke ekuitas",
+}
+RULE_SETS = ("v1", "id-1")
+
 DEFAULTS: dict = {
     "contra_max_journals": None,  # rare = at most this many journals; None/0 = rarity off
     "contra_max_share": 0.05,  # ... and at most this share of the journals of BOTH accounts
-    "account_categories": {},  # {"kas": ["1101"], ...}; longest prefix wins; {} = rules off
+    "contra_rule_set": "v1",  # v1 for runs recorded before id-1 existed
+    "account_categories": {},  # v1: {"kas": ["1101"], ...}; longest prefix wins; {} = rules off
+    "account_map": {},  # id-1: {"1101": "kas_bank", ...}, exact account; {} = rules off
+    "disabled_rules": [],  # id-1: [{"debit": cat, "credit": cat, "reason": "..."}]
 }
 
 
@@ -51,12 +107,51 @@ def check_params(p: dict) -> None:
     for cat, prefixes in cats.items():
         if not isinstance(prefixes, list) or not all(isinstance(x, str) and x for x in prefixes):
             raise ValueError(f"account_categories.{cat} must be a list of account prefixes")
+    rule_set = p.get("contra_rule_set", "v1")
+    if rule_set not in RULE_SETS:
+        raise ValueError(f"contra_rule_set must be one of {list(RULE_SETS)}")
+    amap = p.get("account_map", {})
+    if not isinstance(amap, dict) or not all(
+        isinstance(a, str) and a and c in ID_CATEGORIES for a, c in amap.items()
+    ):
+        raise ValueError(f"account_map: account -> one of {list(ID_CATEGORIES)}")
+    off = p.get("disabled_rules", [])
+    if not isinstance(off, list) or not all(
+        isinstance(r, dict)
+        and (r.get("debit"), r.get("credit")) in ID_RULES
+        and isinstance(r.get("reason"), str)
+        and r["reason"].strip()
+        for r in off
+    ):
+        raise ValueError(
+            "disabled_rules: [{debit, credit, reason}] of standard rules, reason required"
+        )
     share = p.get("contra_max_share", DEFAULTS["contra_max_share"])
     if isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share <= 1:
         raise ValueError("contra_max_share must be a number > 0 and <= 1")
     n = p.get("contra_max_journals")
     if n is not None and (isinstance(n, bool) or not isinstance(n, int) or n < 0):
         raise ValueError("contra_max_journals must be a whole number >= 0 or null")
+
+
+def rules_on(p: dict) -> bool:
+    """The rule check has something to work with (categories assigned)."""
+    if p["contra_rule_set"] == "id-1":
+        return bool(p["account_map"])
+    return bool(p["account_categories"])
+
+
+def active_rules(p: dict) -> dict[tuple[str, str], str]:
+    if p["contra_rule_set"] != "id-1":
+        return RULES
+    off = {(r["debit"], r["credit"]) for r in p["disabled_rules"]}
+    return {k: v for k, v in ID_RULES.items() if k not in off}
+
+
+def categorize(account: str, p: dict) -> str | None:
+    if p["contra_rule_set"] == "id-1":
+        return p["account_map"].get(account)
+    return category_of(account, p["account_categories"])
 
 
 def category_of(account: str, categories: dict[str, list[str]]) -> str | None:
@@ -122,7 +217,8 @@ def pair_stats(pairs: pl.DataFrame, df: pl.DataFrame, roles: dict, p: dict) -> p
         .group_by(pl.col(roles["account"]).cast(pl.Utf8).alias("a"))
         .agg(pl.col(roles["id"]).n_unique().alias("n"))
     )
-    cats = {a: category_of(a, p["account_categories"]) for a in totals["a"].drop_nulls()}
+    cats = {a: categorize(a, p) for a in totals["a"].drop_nulls()}
+    rules = active_rules(p)
     # share * journals can land just below the exact product in floating point
     limit = pl.min_horizontal("dr_journals", "cr_journals") * float(p["contra_max_share"]) + 1e-9
     stats = (
@@ -143,7 +239,7 @@ def pair_stats(pairs: pl.DataFrame, df: pl.DataFrame, roles: dict, p: dict) -> p
         .sort("dr_acct", "cr_acct")
     )
     rule = [
-        RULES.get((cats[d], cats[c])) for d, c in stats.select("dr_acct", "cr_acct").iter_rows()
+        rules.get((cats[d], cats[c])) for d, c in stats.select("dr_acct", "cr_acct").iter_rows()
     ]
     return stats.with_columns(pl.Series("rule", rule, dtype=pl.Utf8)).with_columns(
         (pl.col("rare") | pl.col("rule").is_not_null()).alias("anomaly")
@@ -152,21 +248,28 @@ def pair_stats(pairs: pl.DataFrame, df: pl.DataFrame, roles: dict, p: dict) -> p
 
 def untestable_reason(stats: pl.DataFrame, p: dict) -> str | None:
     """Set when checks are switched on but none of them can say anything about this GL."""
-    rarity, cats = bool(p["contra_max_journals"]), p["account_categories"]
+    rarity, cats = bool(p["contra_max_journals"]), rules_on(p)
     if not (rarity or cats) or (rarity and stats["judgeable"].any()) or rules_apply(stats, p):
         return None
     reasons = ["riwayat jurnal per akun terlalu sedikit"] if rarity else []
-    reasons.append(
-        "kategori akun tidak cocok dengan akun di GL" if cats else "kategori akun belum diisi"
-    )
+    if p["contra_rule_set"] == "id-1":
+        reasons.append(
+            "pemetaan akun tidak mencakup pasangan aturan mana pun"
+            if cats
+            else "pemetaan akun belum diisi"
+        )
+    else:
+        reasons.append(
+            "kategori akun tidak cocok dengan akun di GL" if cats else "kategori akun belum diisi"
+        )
     return " dan ".join(reasons)
 
 
 def rules_apply(stats: pl.DataFrame, p: dict) -> bool:
     """The GL has accounts in both categories of at least one rule."""
     accounts = {*stats["dr_acct"], *stats["cr_acct"]}
-    found = {category_of(a, p["account_categories"]) for a in accounts}
-    return any(d in found and c in found for d, c in RULES)
+    found = {categorize(a, p) for a in accounts}
+    return any(d in found and c in found for d, c in active_rules(p))
 
 
 def k11_refs(pairs: pl.DataFrame, stats: pl.DataFrame) -> pl.Series:

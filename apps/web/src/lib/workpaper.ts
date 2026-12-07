@@ -1,5 +1,4 @@
 // Pure helpers for the working-paper screens (mirror apps/api/app/workpaper.py).
-import { useSyncExternalStore } from "react";
 import type { Attributes, Tick } from "./types";
 
 export const ATTRS: { key: keyof Attributes; label: string }[] = [
@@ -46,24 +45,4 @@ export function parseAmount(text: string): number | null {
   const neg = /^\(.*\)$|^-/.test(t);
   const digits = t.replace(/[^\d]/g, "");
   return digits ? (neg ? -1 : 1) * Number(digits) : null;
-}
-
-// The reviewer's name is remembered per browser (until real user auth exists).
-const AUTHOR_KEY = "wp-author";
-const listeners = new Set<() => void>();
-
-export function setAuthor(name: string) {
-  localStorage.setItem(AUTHOR_KEY, name);
-  listeners.forEach((l) => l());
-}
-
-export function useAuthor(): string {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => localStorage.getItem(AUTHOR_KEY) ?? "",
-    () => "",
-  );
 }

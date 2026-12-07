@@ -11,7 +11,7 @@ from typing import Literal
 import psycopg
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app import db, workpaper
 from app.auth import Conn, CurrentTenant
@@ -27,7 +27,7 @@ class EntryIn(BaseModel):
     kind: Literal["memo", "je_test", "topside", "finding", "signoff"]
     ref: str | None = None
     data: dict
-    author: str = Field(min_length=1)
+    author: str | None = None  # ignored for logged-in users (their name is used)
 
 
 def load_entries(conn: psycopg.Connection, engagement_id) -> list[dict]:
@@ -76,7 +76,7 @@ def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
 
 @router.get("/engagements/{engagement_id}/workpaper")
 def get_workpaper(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
-    load_engagement(conn, tenant.id, engagement_id)
+    load_engagement(conn, tenant, engagement_id)
     return build_workpaper(conn, tenant.id, engagement_id)
 
 
@@ -84,7 +84,7 @@ def get_workpaper(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -
 def get_history(
     engagement_id: uuid.UUID, kind: str, ref: str, conn: Conn, tenant: CurrentTenant
 ) -> list[dict]:
-    load_engagement(conn, tenant.id, engagement_id)
+    load_engagement(conn, tenant, engagement_id)
     return conn.execute(
         "SELECT id, kind, ref, data, author, created_at FROM wp_entries"
         " WHERE engagement_id = %s AND kind = %s AND ref = %s ORDER BY id DESC",
@@ -94,7 +94,8 @@ def get_history(
 
 @router.post("/engagements/{engagement_id}/workpaper", status_code=201)
 def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: CurrentTenant) -> dict:
-    load_engagement(conn, tenant.id, engagement_id)
+    body.author = tenant.person(body.author)
+    load_engagement(conn, tenant, engagement_id)
     ref = body.ref.strip() if body.ref else None
     try:
         data = workpaper.validate_data(body.kind, ref, body.data)
@@ -122,7 +123,7 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
         row = conn.execute(
             "INSERT INTO wp_entries (tenant_id, engagement_id, kind, ref, data, author)"
             " VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, kind, ref, data, author, created_at",
-            (tenant.id, engagement_id, body.kind, ref, Jsonb(data), body.author.strip()),
+            (tenant.id, engagement_id, body.kind, ref, Jsonb(data), body.author),
         ).fetchone()
         db.log_action(
             conn,

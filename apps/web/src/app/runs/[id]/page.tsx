@@ -169,6 +169,11 @@ export default function RunPage() {
                   </option>
                 ))}
               </select>
+              {run.status === "done" && (
+                <a className="btn" href={`/api/runs/${run.id}/results.xlsx`}>
+                  Ekspor Excel
+                </a>
+              )}
               <a className="btn-outline" href={`/api/runs/${run.id}/findings.csv`}>
                 Export CSV
               </a>

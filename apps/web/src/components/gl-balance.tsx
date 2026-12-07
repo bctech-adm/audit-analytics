@@ -10,12 +10,11 @@ const STATUS: Record<GlBalanceRow["status"], string> = {
   break: "✕ putus",
 };
 
-/** Running balance of the client's ledger per account + account number/name conflicts. */
+/** Running balance of the client's ledger per account (conflicts: AccountConflicts). */
 export function GlBalance({ findings }: { findings: Finding[] }) {
   const [all, setAll] = useState(false);
   const own = findings.filter((f) => f.test_code === "gl_running_balance");
   const rows = own.filter((f) => f.data.kind === "gl_balance").map((f) => f.data as unknown as GlBalanceRow);
-  const conflicts = own.filter((f) => f.data.kind === "account_conflict");
   const shown = all ? rows : rows.filter((r) => r.status !== "ok");
   if (rows.length === 0) return null;
   const money = (v: number | null) => <td className="whitespace-nowrap text-right tabular-nums">{formatRp(v)}</td>;
@@ -66,16 +65,6 @@ export function GlBalance({ findings }: { findings: Finding[] }) {
         </div>
       ) : (
         <p className="text-sm">Semua akun konsisten.</p>
-      )}
-      {conflicts.length > 0 && (
-        <div className="text-sm">
-          <b>Konflik nomor / nama akun</b>
-          <ul className="ml-6 list-disc">
-            {conflicts.map((f) => (
-              <li key={f.id}>{f.summary}</li>
-            ))}
-          </ul>
-        </div>
       )}
     </section>
   );

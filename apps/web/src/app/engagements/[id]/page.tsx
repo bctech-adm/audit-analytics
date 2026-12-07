@@ -5,24 +5,30 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CriteriaBars, MonthlyColumns } from "@/components/charts";
+import { AccountConflicts, LinesToggle } from "@/components/finding-lines";
 import { GlBalance } from "@/components/gl-balance";
 import { ContraAccounts } from "@/components/contra-accounts";
-import { GlLines } from "@/components/gl-lines";
+import { RiskExplorer } from "@/components/risk-explorer";
 import { Badge, ErrorBox, Hash, StatTile, StatusLine } from "@/components/ui";
 import { api, errorText, patchJson, postJson } from "@/lib/api";
+import {
+  attention,
+  coverage,
+  flaggedByMonth,
+  NO_FILTER,
+  type JournalFilter,
+  type Tab,
+} from "@/lib/dashboard";
+import { mergeScreening } from "@/lib/account-map";
 import { formatDate } from "@/lib/format";
 import {
-  ACCOUNT_CATEGORIES,
-  filterJournals,
   formatDay,
   formatInt,
-  formatCategories,
   formatPairs,
   formatRp,
   formatRpShort,
   latestDataset,
   latestGlRun,
-  parseCategories,
   parseList,
   parsePairs,
 } from "@/lib/je";
@@ -35,11 +41,8 @@ import type {
   JournalHit,
   Overview,
   RollforwardRow,
-  RowsResponse,
   Workpaper,
 } from "@/lib/types";
-
-const PAGE = 50;
 
 async function fetchOverview(id: string): Promise<[Overview, Finding[], Workpaper]> {
   const [o, wp] = await Promise.all([
@@ -57,6 +60,8 @@ export default function EngagementPage() {
   const [wp, setWp] = useState<Workpaper | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>("ringkasan");
+  const [filter, setFilter] = useState<JournalFilter>(NO_FILTER);
 
   const load = useCallback(
     () =>
@@ -114,41 +119,91 @@ export default function EngagementPage() {
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <Link href="/" className="text-sm underline">
-          ← Semua penugasan
-        </Link>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold">{eng.client_name}</h1>
-            <p className="muted text-sm">
-              Periode {formatDay(eng.period_start)} – {formatDay(eng.period_end)} · Tanggal neraca{" "}
-              {formatDay(eng.balance_date)} · Materialitas {formatRp(eng.overall_materiality)} · Materialitas pelaksanaan{" "}
-              {formatRp(eng.performance_materiality)}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {run && (
-              <Link className="btn" href={`/engagements/${eng.id}/kertas-kerja`}>
-                Kertas kerja (JE-4/5/6)
-              </Link>
-            )}
-            {run && run.test_codes.includes("je_risk_screening") && (
-              <a className="btn-outline" href={`/api/runs/${run.id}/kkp.xlsx`}>
-                Unduh KKP Uji Jurnal (.xlsx)
-              </a>
-            )}
-            <button className="btn-outline" onClick={runTests} disabled={busy || pending || !gl}>
-              {pending ? "Uji jurnal berjalan…" : busy ? "Memulai…" : run ? "Jalankan ulang uji jurnal" : "Jalankan uji jurnal"}
-            </button>
-          </div>
-        </div>
-      </div>
-      <ErrorBox message={error} />
+  const scr = ov.summaries.je_risk_screening;
+  const cov = coverage(ov);
+  const openRisk = (p: Partial<JournalFilter>) => {
+    setFilter({ ...NO_FILTER, ...p });
+    setTab("risiko");
+  };
 
-      <DataSources engagementId={eng.id} uploads={ov.uploads} gl={gl} tb={tb} />
+  return (
+    <div className="space-y-5">
+      <section className="hero">
+        <div className="flex flex-wrap items-start justify-between gap-6">
+          <div className="min-w-0 space-y-2">
+            <Link href="/" className="text-xs text-white/70 hover:text-white">
+              ← Semua penugasan
+            </Link>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{eng.client_name}</h1>
+            <p className="text-sm text-white/75">
+              Uji jurnal SA 240 · Periode {formatDay(eng.period_start)} – {formatDay(eng.period_end)}
+            </p>
+            <dl className="flex flex-wrap gap-x-8 gap-y-2 pt-2 text-sm">
+              {[
+                ["Materialitas", formatRp(eng.overall_materiality)],
+                ["Materialitas pelaksanaan", formatRp(eng.performance_materiality)],
+                ["Tanggal neraca", formatDay(eng.balance_date)],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <dt className="text-xs text-white/60">{k}</dt>
+                  <dd className="font-medium">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          {scr && (
+            <div className="flex flex-wrap items-end gap-8">
+              <button className="text-left" onClick={() => openRisk({ minCriteria: scr.data.priority_min_criteria })}>
+                <span className="block text-xs text-white/70">Jurnal prioritas untuk diuji</span>
+                <span className="block text-5xl font-semibold leading-tight tracking-tight">
+                  {formatInt(scr.data.priority_journals)}
+                </span>
+                <span className="block text-xs text-white/70">
+                  dari {formatInt(scr.data.journal_count)} jurnal · lihat daftar →
+                </span>
+              </button>
+              <div className="w-44 space-y-1.5 pb-1">
+                <div className="flex justify-between text-xs text-white/75">
+                  <span>Kriteria teruji</span>
+                  <b className="text-white">
+                    {cov.tested} dari {cov.total}
+                  </b>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="h-full rounded-full bg-[#6aabf1]"
+                    style={{ width: `${(100 * cov.tested) / Math.max(1, cov.total)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="mt-6 flex flex-wrap gap-2">
+          {run && (
+            <a className="btn-hero btn-hero-main" href={`/api/runs/${run.id}/results.xlsx`}>
+              Ekspor hasil uji (Excel)
+            </a>
+          )}
+          {run && run.test_codes.includes("je_risk_screening") && (
+            <a className="btn-hero" href={`/api/runs/${run.id}/kkp.xlsx`}>
+              Unduh KKP Uji Jurnal
+            </a>
+          )}
+          <Link className="btn-hero" href={`/engagements/${eng.id}/tim`}>
+            Tim
+          </Link>
+          {run && (
+            <Link className="btn-hero" href={`/engagements/${eng.id}/kertas-kerja`}>
+              Kertas kerja (JE-4/5/6)
+            </Link>
+          )}
+          <button className="btn-hero" onClick={runTests} disabled={busy || pending || !gl}>
+            {pending ? "Uji jurnal berjalan…" : busy ? "Memulai…" : run ? "Jalankan ulang uji jurnal" : "Jalankan uji jurnal"}
+          </button>
+        </div>
+      </section>
+      <ErrorBox message={error} />
 
       {current && current.id !== run?.id && (
         <div className="card flex flex-wrap items-center gap-3 text-sm">
@@ -164,60 +219,101 @@ export default function EngagementPage() {
         </div>
       )}
 
-      {!run ? (
+      {!run && (
         <section className="card text-sm">
           {gl
             ? "Data GL siap. Klik “Jalankan uji jurnal” untuk menghitung integritas data, rollforward, penyaringan K1–K11, dan lawan akun."
             : "Unggah data GL (dan TB untuk rollforward) untuk memulai uji jurnal."}
         </section>
-      ) : (
-        <Results ov={ov} findings={findings ?? []} glUploadId={run.upload_id} />
       )}
 
-      {run && wp && <WorkpaperProgress engagementId={eng.id} wp={wp} prio={ov.summaries.je_risk_screening?.data.priority_journals ?? 0} />}
+      {run && (
+        <div
+          role="tablist"
+          aria-label="Bagian dashboard"
+          className="sticky top-14 z-20 flex overflow-x-auto border-b bg-background"
+          style={{ borderColor: "var(--line)" }}
+        >
+          {TABS.map(([key, label]) => (
+            <button key={key} role="tab" aria-selected={tab === key} className="tab" onClick={() => setTab(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      <ScreeningParams engagement={eng} onSaved={load} />
+      {run && tab !== "data" && (
+        <Results
+          ov={ov}
+          findings={findings ?? []}
+          glUploadId={run.upload_id}
+          tab={tab}
+          setTab={setTab}
+          filter={filter}
+          setFilter={setFilter}
+          openRisk={openRisk}
+        />
+      )}
+      {run && wp && tab === "ringkasan" && (
+        <WorkpaperProgress engagementId={eng.id} wp={wp} prio={scr?.data.priority_journals ?? 0} />
+      )}
 
-      <section className="card">
-        <h2 className="h2">Riwayat run</h2>
-        {ov.runs.length === 0 ? (
-          <p className="text-sm">Belum ada run.</p>
-        ) : (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>Run</th>
-                <th>Status</th>
-                <th>Tes</th>
-                <th>Dataset GL (SHA-256)</th>
-                <th>Dataset TB</th>
-                <th>Dibuat</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ov.runs.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <Link className="mono underline" href={`/runs/${r.id}`}>
-                      {r.id.slice(0, 8)}
-                    </Link>
-                  </td>
-                  <td>
-                    <Badge value={r.status} />
-                  </td>
-                  <td className="text-xs">{r.test_codes.join(", ")}</td>
-                  <td className="mono">{r.dataset_sha256?.slice(0, 16) ?? "-"}</td>
-                  <td className="mono">{r.datasets?.tb?.dataset_sha256.slice(0, 16) ?? "-"}</td>
-                  <td>{formatDate(r.created_at)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
+      {(!run || tab === "data") && (
+        <>
+          <DataSources engagementId={eng.id} uploads={ov.uploads} gl={gl} tb={tb} />
+          <ScreeningParams engagement={eng} onSaved={load} />
+          <section className="card">
+            <h2 className="h2">Riwayat run</h2>
+            {ov.runs.length === 0 ? (
+              <p className="text-sm">Belum ada run.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="tbl">
+                  <thead>
+                    <tr>
+                      <th>Run</th>
+                      <th>Status</th>
+                      <th>Tes</th>
+                      <th>Dataset GL (SHA-256)</th>
+                      <th>Dataset TB</th>
+                      <th>Dibuat</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ov.runs.map((r) => (
+                      <tr key={r.id}>
+                        <td>
+                          <Link className="mono underline" href={`/runs/${r.id}`}>
+                            {r.id.slice(0, 8)}
+                          </Link>
+                        </td>
+                        <td>
+                          <Badge value={r.status} />
+                        </td>
+                        <td className="text-xs">{r.test_codes.join(", ")}</td>
+                        <td className="mono">{r.dataset_sha256?.slice(0, 16) ?? "-"}</td>
+                        <td className="mono">{r.datasets?.tb?.dataset_sha256.slice(0, 16) ?? "-"}</td>
+                        <td>{formatDate(r.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }
+
+const TABS: [Tab, string][] = [
+  ["ringkasan", "Ringkasan"],
+  ["risiko", "Jurnal berisiko"],
+  ["lawan", "Lawan akun"],
+  ["saldo", "Integritas & saldo"],
+  ["data", "Data & parameter"],
+];
 
 function DataSources({
   engagementId,
@@ -295,13 +391,30 @@ function DataSources({
   );
 }
 
-function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding[]; glUploadId: string }) {
+function Results({
+  ov,
+  findings,
+  glUploadId,
+  tab,
+  setTab,
+  filter,
+  setFilter,
+  openRisk,
+}: {
+  ov: Overview;
+  findings: Finding[];
+  glUploadId: string;
+  tab: Tab;
+  setTab: (t: Tab) => void;
+  filter: JournalFilter;
+  setFilter: (f: JournalFilter) => void;
+  openRisk: (p: Partial<JournalFilter>) => void;
+}) {
   const bal = ov.summaries.je_balance;
   const scr = ov.summaries.je_risk_screening;
   const rf = ov.summaries.tb_rollforward;
   const glb = ov.summaries.gl_running_balance;
   const contra = ov.summaries.contra_accounts;
-  const [criterion, setCriterion] = useState<string | null>(null);
 
   const journals = useMemo(
     () =>
@@ -326,48 +439,46 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
   );
   const unbalanced = findings.filter((f) => f.test_code === "je_balance" && f.data.kind === "unbalanced_journal");
 
+  const months = useMemo(
+    () => bal?.data.monthly.map((m) => m.month) ?? [...flaggedByMonth(journals).keys()].sort(),
+    [bal, journals],
+  );
+  const names = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const p of contraPairs) {
+      if (p.debit_name) out.set(p.debit_account, p.debit_name);
+      if (p.credit_name) out.set(p.credit_account, p.credit_name);
+    }
+    return out;
+  }, [contraPairs]);
+
   const balOk = bal && bal.severity !== "error";
   const rfOk = rf && rf.severity !== "error";
 
-  return (
-    <>
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <StatTile
-          label="Jurnal dalam populasi"
-          value={formatInt(bal?.data.journal_count)}
-          sub={`${formatInt(bal?.data.row_count)} baris · ${formatDay(bal?.data.first_posting)} – ${formatDay(bal?.data.last_posting)}`}
-        />
-        <StatTile
-          label="Total debit = kredit?"
-          value={formatRpShort(bal?.data.total_debit)}
-          sub={`Dr ${formatRp(bal?.data.total_debit)} · Cr ${formatRp(bal?.data.total_credit)}`}
-        />
-        <StatTile
-          label="Selisih Dr – Cr"
-          value={formatRpShort(bal?.data.difference)}
-          sub={`${formatInt(bal?.data.unbalanced_count)} jurnal tidak seimbang`}
-          status={bal ? (balOk ? "good" : "critical") : "none"}
-        />
-        <StatTile
-          label="Selisih rollforward"
-          value={rf ? formatInt(rf.data.exception_count) : "—"}
-          sub={rf ? `dari ${formatInt(rf.data.account_count)} akun` : "TB belum diunggah"}
-          status={rf ? (rfOk ? "good" : "critical") : "none"}
-        />
-        <StatTile
-          label="Terkena ≥1 kriteria"
-          value={formatInt(scr?.data.flagged_journals)}
-          sub={scr ? `${((100 * scr.data.flagged_journals) / Math.max(1, scr.data.journal_count)).toFixed(1)}% dari jurnal` : undefined}
-        />
-        <StatTile
-          label={`Prioritas (≥${scr?.data.priority_min_criteria ?? 2} kriteria)`}
-          value={formatInt(scr?.data.priority_journals)}
-          sub="diuji 100% di JE-4"
-          status={scr ? (scr.data.priority_journals > 0 ? "warning" : "good") : "none"}
-        />
-      </section>
-
-      <section className="grid gap-4 lg:grid-cols-2">
+  if (tab === "risiko")
+    return scr ? (
+      <RiskExplorer
+        journals={journals}
+        criteria={scr.data.criteria}
+        months={months}
+        prio={scr.data.priority_min_criteria}
+        names={names}
+        filter={filter}
+        onFilter={setFilter}
+        glUploadId={glUploadId}
+      />
+    ) : (
+      <p className="card text-sm">Penyaringan K1–K11 belum dijalankan pada run ini.</p>
+    );
+  if (tab === "lawan")
+    return contra ? (
+      <ContraAccounts summary={contra} pairs={contraPairs} glUploadId={glUploadId} engagementId={ov.engagement.id} />
+    ) : (
+      <p className="card text-sm">Analisis lawan akun belum dijalankan pada run ini.</p>
+    );
+  if (tab === "saldo")
+    return (
+      <>
         <div className="card space-y-3">
           <h2 className="h2">Integritas & kelengkapan populasi (JE-2)</h2>
           <StatusLine status={bal ? (balOk ? "good" : "critical") : "none"}>
@@ -399,162 +510,102 @@ function Results({ ov, findings, glUploadId }: { ov: Overview; findings: Finding
             </StatusLine>
           )}
           {unbalanced.length > 0 && (
-            <ul className="ml-6 list-disc text-sm">
+            <ul className="ml-6 list-disc space-y-1 text-sm">
               {unbalanced.slice(0, 10).map((f) => (
-                <li key={f.id}>{f.summary}</li>
+                <li key={f.id}>
+                  {f.summary}
+                  <LinesToggle uploadId={glUploadId} refs={f.row_refs} />
+                </li>
               ))}
             </ul>
           )}
+          {unbalanced.length > 10 && (
+            <p className="muted text-xs">
+              Menampilkan 10 dari {formatInt(unbalanced.length)}; daftar lengkap ada di ekspor hasil (Excel).
+            </p>
+          )}
         </div>
-        <div className="card">
-          <h2 className="h2">Total debit per bulan posting</h2>
-          <MonthlyColumns data={bal?.data.monthly ?? []} />
-        </div>
+        <AccountConflicts findings={findings} uploadId={glUploadId} />
+        <GlBalance findings={findings} />
+        {rf && <RollforwardTable rows={rollforward} total={rf.data} />}
+      </>
+    );
+
+  const share = (n: number) => `${((100 * n) / Math.max(1, scr?.data.journal_count ?? 1)).toFixed(1).replace(".", ",")}%`;
+  return (
+    <>
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatTile
+          label="Jurnal dalam populasi"
+          value={formatInt(bal?.data.journal_count)}
+          sub={`${formatInt(bal?.data.row_count)} baris · ${formatDay(bal?.data.first_posting)} – ${formatDay(bal?.data.last_posting)}`}
+          onClick={() => setTab("saldo")}
+        />
+        <StatTile
+          label="Total debit"
+          value={formatRpShort(bal?.data.total_debit)}
+          sub={`Selisih debit – kredit ${formatRp(bal?.data.difference)}`}
+          status={bal ? (Math.abs(bal.data.difference) < 1 ? "good" : "critical") : "none"}
+          onClick={() => setTab("saldo")}
+        />
+        <StatTile
+          label="Jurnal tidak seimbang"
+          value={formatInt(bal?.data.unbalanced_count)}
+          sub={balOk ? "Semua jurnal seimbang" : "Perlu penjelasan klien"}
+          status={bal ? (balOk ? "good" : "critical") : "none"}
+          onClick={() => setTab("saldo")}
+        />
+        <StatTile
+          label="Jurnal terkena ≥1 kriteria"
+          value={formatInt(scr?.data.flagged_journals)}
+          sub={scr ? `${share(scr.data.flagged_journals)} dari populasi` : undefined}
+          onClick={() => openRisk({})}
+        />
       </section>
 
-      {scr && (
-        <section className="card space-y-4">
-          <div>
-            <h2 className="h2 mb-1">Penyaringan risiko K1–K11 (JE-3)</h2>
-            <p className="muted text-xs">
-              Klik kriteria untuk menyaring daftar jurnal. Angka = jumlah jurnal · nilai baris terkena.
-            </p>
-          </div>
-          <CriteriaBars criteria={scr.data.criteria} selected={criterion} onSelect={setCriterion} />
-          <JournalTable
-            journals={journals}
-            criterion={criterion}
-            setCriterion={setCriterion}
-            prio={scr.data.priority_min_criteria}
-            glUploadId={glUploadId}
+      <div className="grid gap-5 lg:grid-cols-[2fr_3fr]">
+        <section className="card">
+          <h2 className="h2">Perlu perhatian</h2>
+          <ul className="space-y-1">
+            {attention(ov).map((x) => (
+              <li key={x.title}>
+                <button
+                  className="flex w-full items-start gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover"
+                  onClick={() =>
+                    x.tab === "risiko" && x.level === "warning"
+                      ? openRisk({ minCriteria: scr?.data.priority_min_criteria ?? 2 })
+                      : setTab(x.tab)
+                  }
+                >
+                  <StatusLine status={x.level}>
+                    <b className="block">{x.title}</b>
+                    <span className="muted block text-xs">{x.detail}</span>
+                  </StatusLine>
+                  <span aria-hidden className="muted ml-auto">
+                    →
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="card">
+          <MonthlyColumns
+            data={bal?.data.monthly ?? []}
+            flagged={flaggedByMonth(journals)}
+            onSelect={(month) => openRisk({ month })}
           />
         </section>
+      </div>
+
+      {scr && (
+        <section className="card">
+          <h2 className="h2 mb-1">Hasil kriteria risiko K1–K11 (JE-3)</h2>
+          <p className="muted mb-3 text-xs">Jumlah jurnal · nilai baris terkena. Klik kriteria untuk membuka jurnalnya.</p>
+          <CriteriaBars criteria={scr.data.criteria} selected={null} onSelect={(criterion) => openRisk({ criterion })} />
+        </section>
       )}
-
-      {contra && <ContraAccounts summary={contra} pairs={contraPairs} glUploadId={glUploadId} />}
-
-      <GlBalance findings={findings} />
-
-      {rf && <RollforwardTable rows={rollforward} total={rf.data} />}
     </>
-  );
-}
-
-function JournalTable({
-  journals,
-  criterion,
-  setCriterion,
-  prio,
-  glUploadId,
-}: {
-  journals: (JournalHit & { row_refs: number[] })[];
-  criterion: string | null;
-  setCriterion: (c: string | null) => void;
-  prio: number;
-  glUploadId: string;
-}) {
-  const [onlyPrio, setOnlyPrio] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
-  const [open, setOpen] = useState<string | null>(null);
-  const [lines, setLines] = useState<RowsResponse | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const shown = filterJournals(journals, criterion, onlyPrio ? prio : 1);
-
-  async function toggle(j: JournalHit & { row_refs: number[] }) {
-    if (open === j.journal_no) {
-      setOpen(null);
-      return;
-    }
-    setOpen(j.journal_no);
-    setLines(null);
-    setErr(null);
-    try {
-      setLines(await api<RowsResponse>(`/uploads/${glUploadId}/rows?row_index=${j.row_refs.join(",")}`));
-    } catch (e) {
-      setErr(errorText(e));
-    }
-  }
-
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <button className={`chip ${!onlyPrio ? "chip-on" : ""}`} onClick={() => setOnlyPrio(false)}>
-          Semua terkena ≥1
-        </button>
-        <button className={`chip ${onlyPrio ? "chip-on" : ""}`} onClick={() => setOnlyPrio(true)}>
-          Prioritas ≥{prio}
-        </button>
-        {criterion && (
-          <button className="chip chip-on" onClick={() => setCriterion(null)}>
-            {criterion} ✕
-          </button>
-        )}
-        <span className="muted ml-auto text-xs">{formatInt(shown.length)} jurnal</span>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>No jurnal</th>
-              <th>Tgl posting</th>
-              <th>Akun debit</th>
-              <th>Akun kredit</th>
-              <th className="text-right">Nilai</th>
-              <th>Kriteria</th>
-              <th>Pembuat / penyetuju</th>
-              <th>Keterangan</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.slice(0, limit).map((j) => (
-              <Fragment key={j.journal_no}>
-                <tr
-                  onClick={() => toggle(j)}
-                  className={`cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 ${open === j.journal_no ? "bg-blue-50 dark:bg-blue-950" : ""}`}
-                >
-                  <td className="font-mono text-xs font-semibold">{j.journal_no}</td>
-                  <td className="whitespace-nowrap">{formatDay(j.posting_date)}</td>
-                  <td className="text-xs">{j.debit_accounts.join(", ")}</td>
-                  <td className="text-xs">{j.credit_accounts.join(", ")}</td>
-                  <td className="whitespace-nowrap text-right tabular-nums">{formatRp(j.debit_total)}</td>
-                  <td>
-                    <span className="flex flex-wrap gap-1">
-                      {j.criteria.map((c) => (
-                        <span
-                          key={c}
-                          className={`rounded px-1 font-mono text-[11px] ${c === criterion ? "bg-foreground text-background" : "bg-black/5 dark:bg-white/10"}`}
-                        >
-                          {c}
-                        </span>
-                      ))}
-                    </span>
-                  </td>
-                  <td className="text-xs">
-                    {j.created_by ?? "-"} / {j.approved_by ?? "-"}
-                    {j.created_by && j.created_by === j.approved_by && <span className="ml-1 text-red-700 dark:text-red-300">(sama)</span>}
-                  </td>
-                  <td className="text-xs">{j.description || <i className="muted">kosong</i>}</td>
-                </tr>
-                {open === j.journal_no && (
-                  <tr>
-                    <td colSpan={8} className="bg-black/[0.02] dark:bg-white/[0.04]">
-                      {err && <ErrorBox message={err} />}
-                      {!lines && !err && <p className="text-sm">Memuat baris GL…</p>}
-                      {lines && <GlLines rows={lines.rows} />}
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {shown.length > limit && (
-        <button className="btn-outline" onClick={() => setLimit((l) => l + PAGE)}>
-          Tampilkan {Math.min(PAGE, shown.length - limit)} lagi
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -633,7 +684,6 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
       pairs: formatPairs(p?.account_pairs),
       contra_max: String(p?.contra_max_journals ?? ""),
       contra_share: String(Number((100 * (p?.contra_max_share ?? 0.05)).toFixed(2))),
-      categories: formatCategories(p?.account_categories),
       prio: String(p?.priority_min_criteria ?? 2),
       om: engagement.overall_materiality === null ? "" : String(Number(engagement.overall_materiality)),
       pm: engagement.performance_materiality === null ? "" : String(Number(engagement.performance_materiality)),
@@ -661,7 +711,7 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
       await patchJson(`/engagements/${engagement.id}`, {
         overall_materiality: num(f.om),
         performance_materiality: num(f.pm),
-        screening_params: {
+        screening_params: mergeScreening(engagement.screening_params, {
           revenue_prefixes: parseList(f.revenue),
           estimate_prefixes: parseList(f.estimate),
           window_start: f.window_start || null,
@@ -671,9 +721,8 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
           account_pairs: parsePairs(f.pairs),
           contra_max_journals: num(f.contra_max),
           contra_max_share: share,
-          account_categories: parseCategories(f.categories),
           priority_min_criteria: Number(f.prio) || 2,
-        },
+        }),
       });
       await onSaved();
       setMsg("Tersimpan dan tercatat di audit log. Jalankan ulang uji jurnal agar parameter baru dipakai.");
@@ -728,19 +777,12 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
           </label>
           {field("Lawan akun jarang: maks. jurnal", "contra_max", "K11: pasangan akun muncul di ≤ jumlah jurnal ini. Kosong = tidak dipakai.")}
           {field("Lawan akun jarang: maks. porsi (%)", "contra_share", "K11: dan ≤ persen ini dari jurnal masing-masing akun.")}
-          <label className="block space-y-1 md:col-span-2">
-            <span className="text-sm font-medium">Kategori akun untuk aturan baku lawan akun (K11)</span>
-            <textarea
-              className="input block min-h-32 w-full font-mono"
-              value={f.categories}
-              onChange={set("categories")}
-              placeholder={"kas: 1101, 1102\npiutang: 1201\npendapatan: 4\nbeban: 5, 6"}
-            />
-            <span className="muted block text-xs">
-              Satu kategori per baris, diikuti awalan akun: {ACCOUNT_CATEGORIES.join(", ")}. Awalan terpanjang menang. Kosong =
-              aturan baku tidak dipakai.
-            </span>
-          </label>
+          <p className="text-sm md:col-span-2">
+            Kategori akun untuk aturan lawan akun (K11):{" "}
+            <Link className="underline" href={`/engagements/${engagement.id}/akun`}>
+              buka pemetaan akun ({Object.keys(engagement.screening_params?.account_map ?? {}).length} akun dipetakan)
+            </Link>
+          </p>
           {field("Ambang prioritas (jumlah kriteria)", "prio", "Jurnal dengan ≥ jumlah kriteria ini diuji 100%.", "number")}
           <div className="flex items-center gap-3 md:col-span-2">
             <button className="btn" type="submit" disabled={busy}>

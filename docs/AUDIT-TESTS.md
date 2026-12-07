@@ -37,7 +37,11 @@ Template `general-ledger` v1 (roles `id, date`=posting date`, account, account_n
 K1 manual→revenue prefix · K2 posting date in [window_start, window_end] · K3 maker in unusual_users · K4 weekend posting · K5 line value multiple of round_multiple · K6 blank description · K7 estimate-account prefix · K8 maker = approver · K9 line ≥ performance materiality · K10 auditor-defined Dr-prefix/Cr-prefix pairs (debit lines flagged) · K11 anomalous contra account (debit lines flagged). Disabled criteria (missing params/roles) report `used: false`. Line value = debit + credit (as in the KKP).
 **Contra pairs (K11, `contra_accounts`)**: lines are aggregated per account and side; amount = dr × cr / max(total dr, total cr). Both sides with >1 account = *uncertain*, all combinations kept.
 - Rare: in ≤ `contra_max_journals` journals AND ≤ `contra_max_share` (5%) of the journals of both accounts. Accounts with < 1/share (20) journals cannot be judged (`unjudged_pair_count`); if no pair can be judged and no rule can apply (categories empty or matching no accounts), K11 is `untestable`.
-- Rules: `account_categories` (prefixes per category, longest wins) checked against the fixed matrix `RULES`. On uncertain pairs a rule is listed but does not trigger K11 (combined sales entries would all hit); rare uncertain pairs do.
+- Rules, set by `contra_rule_set`:
+  - `id-1` (new runs in an engagement): `account_map` {account: category} (exact account, confirmed in the app) against `ID_RULES`, the Indonesian matrix in `tests/_contra.py`; `disabled_rules` (with reason) are skipped. Summary reports `unmapped_account_count` / `unmapped_value_share`. `id-1` is frozen: runs pin only the set name, so any change to the matrix or categories becomes `id-2`.
+  - Engagements that still have `account_categories` and no confirmed map stay on `v1` until a map is confirmed.
+  - `v1` (engine default, runs before 2026-12-07): `account_categories` prefixes against `RULES`, unchanged.
+  - Either way: On uncertain pairs a rule is listed but does not trigger K11 (combined sales entries would all hit); rare uncertain pairs do.
 - Off in the engine defaults (KKP exports of older runs recompute flags from their stored params); engagements default to `contra_max_journals` = 3.
 
 Auxiliary datasets: `@register(..., datasets=["tb"])`; the engine passes `params["_datasets"][name] = (df, roles)` (never persisted). Reference fixture: `scripts/fixtures/je/*_maju_bersama.csv` reproduces the sample KKP numbers.

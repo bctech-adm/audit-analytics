@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import BinaryIO
 
-ALLOWED_EXTS = {".csv", ".xlsx"}
+ALLOWED_EXTS = {".csv", ".xlsx", ".pdf"}
 _CHUNK = 1024 * 1024
 
 
@@ -27,7 +27,7 @@ def max_upload_bytes() -> int:
 def file_ext(filename: str) -> str:
     ext = Path(filename or "").suffix.lower()
     if ext not in ALLOWED_EXTS:
-        raise StorageError("only .csv or .xlsx files are accepted")
+        raise StorageError("only .csv, .xlsx or .pdf files are accepted")
     return ext
 
 

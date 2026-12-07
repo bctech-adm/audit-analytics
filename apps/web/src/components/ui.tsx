@@ -87,26 +87,37 @@ export function StatusLine({ status, children }: { status: Status; children: Rea
   );
 }
 
-/** KPI tile: label, hero value, optional sub-line and status. */
+/** KPI tile, a button when it opens its details: label, value, optional sub-line and status. */
 export function StatTile({
   label,
   value,
   sub,
-  status,
+  status = "none",
+  onClick,
 }: {
   label: string;
   value: React.ReactNode;
   sub?: React.ReactNode;
   status?: Status;
+  onClick?: () => void;
 }) {
-  return (
-    <div className="card flex flex-col gap-1">
-      <span className="muted text-xs font-medium uppercase tracking-wide">{label}</span>
-      <span className="text-2xl font-semibold tabular-nums">{value}</span>
-      {sub && <span className="muted text-xs">{sub}</span>}
-      {status && status !== "none" && (
-        <span className="mt-1 h-1 w-10 rounded-full" style={{ background: STATUS_COLOR[status] }} aria-hidden />
+  const body = (
+    <>
+      <span className="muted text-xs font-medium">{label}</span>
+      <span className="text-3xl font-semibold tracking-tight">{value}</span>
+      {status === "none" ? (
+        <span className="muted text-xs">{sub}</span>
+      ) : (
+        <StatusLine status={status}>
+          <span className="muted text-xs">{sub}</span>
+        </StatusLine>
       )}
-    </div>
+    </>
+  );
+  if (!onClick) return <div className="card flex flex-col gap-1">{body}</div>;
+  return (
+    <button className="card flex flex-col gap-1 text-left transition hover:-translate-y-0.5" onClick={onClick}>
+      {body}
+    </button>
   );
 }

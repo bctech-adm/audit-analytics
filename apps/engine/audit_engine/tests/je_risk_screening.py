@@ -16,6 +16,7 @@ from audit_engine.tests._contra import (
     journal_pairs,
     k11_refs,
     pair_stats,
+    rules_on,
     untestable_reason,
 )
 from audit_engine.tests._util import with_ref
@@ -87,7 +88,7 @@ _NEEDS = {
 
 
 def _k11_on(p: dict) -> bool:
-    return bool(p["contra_max_journals"] or p["account_categories"])
+    return bool(p["contra_max_journals"]) or rules_on(p)
 
 
 def untestable_criteria(df: pl.DataFrame, p: dict, roles: dict) -> dict[str, str]:

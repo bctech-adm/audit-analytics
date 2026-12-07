@@ -7,11 +7,14 @@ const REASON: Record<SkipRule["kind"], string> = {
   repeated_header: "header berulang",
   blank: "tanpa nilai (mis. Saldo Awal, judul akun)",
   total: "baris total / saldo",
+  text_only: "judul / catatan kaki halaman",
 };
 
 function skipLabel(r: SkipRule): string {
   if (r.kind === "repeated_header") return "Lewati baris yang mengulang header";
   if (r.kind === "blank") return `Lewati baris jika semua kosong: ${r.columns.join(", ")}`;
+  if (r.kind === "text_only")
+    return `Lewati baris tanpa tanggal di "${r.date_column}" jika kosong: ${r.columns.join(", ")}`;
   return `Lewati baris Total/Jumlah/Saldo jika "${r.blank_column}" kosong`;
 }
 
@@ -45,6 +48,13 @@ export function LayoutPanel({
           ? `Header dibaca dari baris ${layout.header_row}. ${preview.kept_rows} baris data dipakai, ${excluded.count} baris dikecualikan. File asli tidak diubah. Periksa sebelum konfirmasi pemetaan.`
           : "Diunggah sebelum deteksi susunan file tersedia: baris berisi pertama dipakai sebagai header."}
       </p>
+
+      {upload.filename.toLowerCase().endsWith(".pdf") && (
+        <p className="rounded-lg border border-amber-500/50 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+          <b>Sumber PDF.</b> Tabel dibaca dari posisi teks, jadi kolom bisa bergeser. Bandingkan contoh data, jumlah baris,
+          dan total dengan dokumen asli. Jika klien punya Excel/CSV, pakai itu.
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
         {preview.sheets.length > 1 && (

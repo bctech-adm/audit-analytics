@@ -81,6 +81,25 @@ def seed(conn: psycopg.Connection, api_key: str) -> None:
             )
 
 
+def seed_admin(conn: psycopg.Connection, email: str, password: str) -> None:
+    """First admin of the demo tenant, only while that tenant has no users at all."""
+    from app import users  # local: keeps db importable without the auth helpers
+
+    with conn.transaction():
+        if conn.execute("SELECT 1 FROM users WHERE tenant_id = %s", (DEMO_TENANT_ID,)).fetchone():
+            return
+        uid = uuid.uuid4()
+        conn.execute(
+            "INSERT INTO users (id, tenant_id, email, name, role, password_hash)"
+            " VALUES (%s,%s,%s,'Administrator','admin',%s)",
+            (uid, DEMO_TENANT_ID, email.strip().lower(), users.hash_password(password)),
+        )
+        log_action(
+            conn, action="user.seed", actor="system", tenant_id=DEMO_TENANT_ID,
+            params={"email": email.strip().lower(), "role": "admin"}, result={"user_id": str(uid)},
+        )  # fmt: skip
+
+
 def insert_template(conn: psycopg.Connection, tenant_id: uuid.UUID | None, tpl: dict) -> uuid.UUID:
     """Insert a template definition (docs/API.md TemplateIn shape). Returns its id."""
     template_id = uuid.uuid4()

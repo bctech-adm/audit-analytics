@@ -1,6 +1,7 @@
 "use client";
 
 // Contra-account analysis: anomalous pairs, and every counterpart of one chosen account.
+import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
 import { GlLines } from "@/components/gl-lines";
 import { ErrorBox, StatusLine } from "@/components/ui";
@@ -14,10 +15,12 @@ export function ContraAccounts({
   summary,
   pairs,
   glUploadId,
+  engagementId,
 }: {
   summary: SummaryFinding<ContraSummary>;
   pairs: ContraPair[];
   glUploadId: string;
+  engagementId: string;
 }) {
   const s = summary.data;
   const [tab, setTab] = useState<"anomaly" | "explore">("anomaly");
@@ -26,6 +29,7 @@ export function ContraAccounts({
   const anomalies = useMemo(() => pairs.filter((p) => p.anomaly), [pairs]);
   const sides = useMemo(() => contraOf(pairs, account), [pairs, account]);
   const off = !s.rarity_used && !s.rules_used;
+  const mapHref = `/engagements/${engagementId}/akun`;
 
   return (
     <section className="card space-y-4">
@@ -44,10 +48,20 @@ export function ContraAccounts({
           </StatusLine>
         )}
         {!s.rules_used && (
-          <StatusLine status="none">Aturan baku belum dipakai: isi kategori akun di parameter penyaringan.</StatusLine>
+          <StatusLine status="none">
+            Aturan baku belum dipakai: <Link className="underline" href={mapHref}>petakan akun</Link> lalu jalankan ulang.
+          </StatusLine>
         )}
         {s.rules_used && !s.rules_apply && (
-          <StatusLine status="warning">Aturan baku tidak dapat diuji: kategori akun tidak cocok dengan akun di GL.</StatusLine>
+          <StatusLine status="warning">
+            Aturan baku tidak dapat diuji: <Link className="underline" href={mapHref}>pemetaan akun</Link> tidak mencakup pasangan aturan.
+          </StatusLine>
+        )}
+        {s.rules_used && !!s.unmapped_account_count && (
+          <StatusLine status="warning">
+            {formatInt(s.unmapped_account_count)} dari {formatInt(s.account_count)} akun ({((s.unmapped_value_share ?? 0) * 100).toFixed(1)}% nilai)
+            belum dipetakan dan tidak dinilai aturan. <Link className="underline" href={mapHref}>Lengkapi pemetaan</Link>
+          </StatusLine>
         )}
         {s.no_contra_journals > 0 && (
           <StatusLine status="warning">{formatInt(s.no_contra_journals)} jurnal hanya punya satu sisi, tanpa lawan akun.</StatusLine>

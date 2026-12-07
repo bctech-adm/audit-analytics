@@ -12,9 +12,11 @@ from audit_engine._types import Finding, Severity
 from audit_engine.mapping.transformer import AUTO_PREFIX
 from audit_engine.tests._contra import (
     DEFAULTS,
+    categorize,
     journal_pairs,
     pair_stats,
     rules_apply,
+    rules_on,
     untestable_reason,
 )
 from audit_engine.tests.registry import register
@@ -23,12 +25,31 @@ REQUIRED_ROLES = ["id", "date", "account", "debit", "credit"]
 TOP_JOURNALS = 20  # largest journals listed per pair
 
 
+def _unmapped(df: pl.DataFrame, roles: dict, p: dict) -> dict:
+    acct = roles["account"]
+    per = df.group_by(pl.col(acct).cast(pl.Utf8).alias("a")).agg(
+        (pl.col(roles["debit"]).fill_null(0.0) + pl.col(roles["credit"]).fill_null(0.0))
+        .sort()
+        .sum()
+        .alias("v")
+    )
+    missing = per.filter(
+        pl.Series([categorize(a, p) is None for a in per["a"].fill_null("")], dtype=pl.Boolean)
+    )
+    total = float(per["v"].sum()) or 1.0
+    return {
+        "account_count": per.height,
+        "unmapped_account_count": missing.height,
+        "unmapped_value_share": round(float(missing["v"].sum()) / total, 4),
+    }
+
+
 @register("contra_accounts", roles=REQUIRED_ROLES)
 def contra_accounts(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
     """Summary finding (kind=summary) + one finding per pair (kind=contra_pair; warning when
     anomalous; anomalies first, then by amount).
 
-    params: contra_max_journals, contra_max_share, account_categories (see _contra.DEFAULTS).
+    params: see _contra.DEFAULTS (rarity limits, rule set, categories / account map).
     With {} the pairs are listed but nothing is flagged. Other keys are ignored.
     """
     p = {k: params.get(k, v) for k, v in DEFAULTS.items()}
@@ -39,7 +60,7 @@ def contra_accounts(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding
     journal_count = df[jid].n_unique()
     anomalies = int(stats["anomaly"].sum())
     untestable = untestable_reason(stats, p)
-    rarity_used, rules_used = bool(p["contra_max_journals"]), bool(p["account_categories"])
+    rarity_used, rules_used = bool(p["contra_max_journals"]), rules_on(p)
     summary = {
         "kind": "summary",
         "journal_count": journal_count,
@@ -54,6 +75,9 @@ def contra_accounts(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding
         ].n_unique(),
         "rarity_used": rarity_used,
         "rules_used": rules_used,
+        "rule_set": p["contra_rule_set"],
+        # accounts without a category: the rules cannot judge their pairs
+        **_unmapped(df, roles, p),
         "rules_apply": rules_apply(stats, p),  # False = categories match no rule in this GL
         "untestable": untestable,
         "params": p,

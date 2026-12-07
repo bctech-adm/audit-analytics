@@ -133,7 +133,8 @@ export function activeOption(rows: MappingRow[], options: JournalOption[]): Jour
   return options.find((o) => canonical(o.rule) === canonical(rules[0])) ?? null;
 }
 
-/** Clearly worse than the suggested (first) option: the grouping probably does not fit the file. */
+/** Clearly worse than the suggested (first) option: the grouping probably does not fit the file.
+ * Same rule as is_poor in audit_engine/mapping/journal_options.py (the API enforces it). */
 export function isPoorOption(option: JournalOption | null, options: JournalOption[]): boolean {
   return option !== null && option.unbalanced > 2 * options[0].unbalanced + 10;
 }

@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import os
 import uuid
+from datetime import date
 from pathlib import Path
 
 import psycopg
@@ -16,12 +17,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db, queue
+from app.routes.engagements import screening_params
 
 TEST_DB = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DB, reason="TEST_DATABASE_URL not set")
 
 KEY = "it-api-key"
 H = {"X-API-Key": KEY}
+ADMIN_EMAIL = "it-admin@demo.local"
+ADMIN_PASSWORD = "it-admin-pass"
 
 RAW_CSV = (
     "Tanggal;No. Ref;Keterangan;Pihak;Debit;Kredit;Saldo\n"
@@ -74,6 +78,8 @@ def client(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     mp.setenv("DATABASE_URL", TEST_DB)
     mp.setenv("SEED_API_KEY", KEY)
+    mp.setenv("SEED_ADMIN_EMAIL", ADMIN_EMAIL)
+    mp.setenv("SEED_ADMIN_PASSWORD", ADMIN_PASSWORD)
     mp.setenv("UPLOAD_DIR", str(tmp_path_factory.mktemp("uploads")))
     enqueued: list[str] = []
     mp.setattr(queue, "enqueue_audit", enqueued.append)
@@ -583,3 +589,348 @@ def test_layout_and_derived_journal_numbers(client):
     assert layout(header_row=1).status_code == 409
     with pytest.raises(psycopg.errors.RaiseException):
         sql("UPDATE uploads SET layout = NULL WHERE id = %s RETURNING id", (uid,))
+
+
+# ledger sorted per account: each journal's debit and credit lines are far apart
+GL_PER_ACCOUNT = "Tanggal;No Akun;Nama Akun;Keterangan;Debit;Kredit\n" + "".join(
+    f"{d:02d}/01/2024;{acc};{name};Setor {d};{dr};{cr}\n"
+    for acc, name, dr, cr in (("1101", "Kas", "100", "0"), ("3101", "Modal", "0", "100"))
+    for d in range(1, 13)
+)
+
+
+def test_poor_journal_option_needs_acceptance_and_is_logged(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    up = upload_csv(client, tpls["general-ledger"]["id"], content=GL_PER_ACCOUNT, name="gl.csv")
+    up = up.json()
+    uid, options = up["id"], {o["method"]: o for o in up["journal_options"]}
+    assert (options["group"]["unbalanced"], options["balance_run"]["unbalanced"]) == (0, 24)
+    rules = [
+        {k: s[k] for k in ("source_column", "target_field", "transform")}
+        for s in up["suggestions"]
+        if s["target_field"]
+    ]
+    url = f"/uploads/{uid}/mapping"
+    body = {"rules": [*rules, options["balance_run"]["rule"]], "confirmed_by": "it@x"}
+    r = client.post(url, headers=H, json=body)
+    assert r.status_code == 400 and "accept_poor_journal" in r.text
+    res = client.post(url, headers=H, json={**body, "accept_poor_journal": True}).json()
+    assert res["status"] == "ingested"
+
+    log = client.get(f"/audit-log?upload_id={uid}", headers=H).json()
+    confirms = [e for e in log if e["action"] == "mapping.confirm"]
+    assert [e["result"].get("status") for e in confirms] == ["rejected", None]
+    journal = confirms[1]["params"]["journal"]
+    assert journal["method"] == "balance_run" and journal["unbalanced"] == 24
+    assert (journal["suggested_unbalanced"], journal["poor"], journal["accepted_poor"]) == (
+        0,
+        True,
+        True,
+    )
+
+
+def test_results_export_and_pdf_upload(client):
+    import sys
+    import tempfile
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine" / "tests"))
+    from test_mapping_pdf import ledger_pages, make_pdf
+
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    with tempfile.TemporaryDirectory() as d:
+        content = make_pdf(Path(d) / "gl.pdf", ledger_pages()).read_bytes()
+        scan = make_pdf(Path(d) / "scan.pdf", [[]]).read_bytes()
+
+    def upload(name, data):
+        return client.post(
+            "/uploads",
+            headers=H,
+            files={"file": (name, data, "application/pdf")},
+            data={"template_id": tpls["general-ledger"]["id"]},
+        )
+
+    r = upload("scan.pdf", scan)
+    assert r.status_code == 400 and "scan" in r.json()["detail"]
+    r = upload("gl.pdf", content)
+    assert r.status_code == 201, r.text
+    up = r.json()
+    rules = [
+        {k: s[k] for k in ("source_column", "target_field", "transform")}
+        for s in up["suggestions"]
+        if s["target_field"]
+    ]
+    body = {"rules": rules, "confirmed_by": "it@x"}
+    res = client.post(f"/uploads/{up['id']}/mapping", headers=H, json=body).json()
+    assert (res["status"], res["row_count"]) == ("ingested", 4), res
+    note = res["validation"]["issues"][-1]
+    assert note["severity"] == "warning" and "Debit 1,250,000.50" in note["message"]
+
+    run_id = client.post(f"/uploads/{up['id']}/audit", headers=H).json()["run_id"]
+    assert client.get(f"/runs/{run_id}/results.xlsx", headers=H).status_code == 409  # queued
+    with psycopg.connect(TEST_DB) as conn:  # the worker is not part of these tests
+        conn.execute(
+            "UPDATE audit_runs SET status = 'done', dataset_sha256 = %s WHERE id = %s",
+            (res["dataset_sha256"], run_id),
+        )
+    r = client.get(f"/runs/{run_id}/results.xlsx", headers=H)
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    log = client.get(f"/audit-log?run_id={run_id}", headers=H).json()
+    assert log[-1]["action"] == "report.export"
+
+
+def test_account_map_suggest_confirm_and_reuse(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+
+    def engagement(name, year):
+        r = client.post("/engagements", headers=H, json={
+            "client_name": name, "period_start": f"{year}-01-01", "period_end": f"{year}-12-31",
+        })  # fmt: skip
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+        _ingest_with_suggestions(
+            client, tpls["general-ledger"]["id"], JE_FIX / "gl_maju_bersama.csv", eid
+        )
+        return eid
+
+    client_name = f"PT Peta Akun {uuid.uuid4().hex[:6]}"  # unique: data persists across runs
+    eid = engagement(client_name, 2025)
+    m = client.get(f"/engagements/{eid}/account-map", headers=H).json()
+    acc = {a["account"]: a for a in m["accounts"]}
+    assert len(acc) == 15 and m["previous_engagement"] is None  # GL accounts (3101 only in TB)
+    assert acc["1201"]["suggestion"] | {} == {**acc["1201"]["suggestion"],
+        "category": "piutang_usaha", "confidence": "tinggi", "source": "kamus"}  # fmt: skip
+    assert acc["1201"]["journals"] == 5 and acc["1201"]["confirmed"] is None
+    assert {r["debit"] for r in m["rules"]} >= {"pendapatan_usaha", "beban_usaha"}
+
+    amap = {a: x["suggestion"]["category"] for a, x in acc.items() if x["suggestion"]["category"]}
+    amap["2401"] = "diterima_dimuka"
+    off = [{"debit": "kas_bank", "credit": "hpp", "reason": "contoh"}]
+    put = client.put(
+        f"/engagements/{eid}/account-map",
+        headers=H,
+        json={"account_map": amap, "disabled_rules": off, "confirmed_by": "auditor"},
+    )
+    assert put.status_code == 200, put.text
+    assert {a["account"]: a["confirmed"] for a in put.json()["accounts"]} == amap
+    assert next(r for r in put.json()["rules"] if not r["enabled"])["disabled_reason"] == "contoh"
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'account_map.confirm'"
+              " AND params->>'engagement_id' = %s", (eid,))[-1]  # fmt: skip
+    assert log["params"]["confirmed_by"] == "auditor"
+    assert log["params"]["gl_dataset_sha256"] and log["params"]["previous_engagement_id"] is None
+    d = {x["account"]: x for x in log["result"]["decisions"]}
+    assert (
+        len(d) == len(amap) and d["2401"]["new"] == "diterima_dimuka" and d["2401"]["old"] is None
+    )
+    assert log["result"]["accepted_suggestions"]["kamus"] + log["result"][
+        "overridden_suggestions"] == len(amap)  # fmt: skip
+    for bad in (
+        {"account_map": {"1101": "kas"}},
+        {"account_map": amap, "disabled_rules": [{"debit": "kas_bank", "credit": "hpp"}]},
+    ):
+        r = client.put(f"/engagements/{eid}/account-map", headers=H,
+                       json={**bad, "confirmed_by": "auditor"})  # fmt: skip
+        assert r.status_code == 400
+    r = client.put(f"/engagements/{eid}/account-map", headers=H,
+                   json={"account_map": amap, "confirmed_by": "  "})  # fmt: skip
+    assert r.status_code == 400  # API-key callers must name the confirmer
+
+    # the map changes only through the confirm endpoint, never via PATCH or run overrides
+    sp = client.get(f"/engagements/{eid}", headers=H).json()["screening_params"]
+    r = client.patch(f"/engagements/{eid}", headers=H,
+                     json={"screening_params": {**sp, "account_map": {}}})  # fmt: skip
+    assert r.status_code == 400
+    r = client.patch(f"/engagements/{eid}", headers=H,
+                     json={"screening_params": {**sp, "round_multiple": 7}})  # fmt: skip
+    assert r.status_code == 200 and r.json()["screening_params"]["account_map"] == amap
+
+    # the run pins the confirmed map and the Indonesian rule set
+    gl = sql("SELECT id FROM uploads WHERE engagement_id = %s", (eid,))[0]["id"]
+    r = client.post(f"/uploads/{gl}/audit", headers=H,
+                    json={"params": {"contra_accounts": {"disabled_rules": []}}})  # fmt: skip
+    assert r.status_code == 400
+    run_id = client.post(f"/uploads/{gl}/audit", headers=H, json={}).json()["run_id"]
+    p = sql("SELECT params FROM audit_runs WHERE id = %s", (run_id,))[0]["params"]
+    for code in ("je_risk_screening", "contra_accounts"):
+        assert p[code]["contra_rule_set"] == "id-1" and p[code]["account_map"] == amap
+        assert p[code]["disabled_rules"] == off
+
+    # next year, same client written differently: the confirmed map is suggested again
+    nxt = engagement(f"  {client_name.lower()} ", 2026)
+    m = client.get(f"/engagements/{nxt}/account-map", headers=H).json()
+    assert m["previous_engagement"]["id"] == eid
+    s = {a["account"]: a["suggestion"] for a in m["accounts"]}
+    assert s["2401"]["category"] == "diterima_dimuka"
+    assert s["2401"]["source"] == "penugasan sebelumnya"
+
+    # an earlier period is preferred; without one, the nearest later period is used
+    client.put(f"/engagements/{nxt}/account-map", headers=H,
+               json={"account_map": {"1101": "kas_bank"}, "confirmed_by": "auditor"})  # fmt: skip
+    old = engagement(client_name, 2024)
+    assert client.get(f"/engagements/{old}/account-map", headers=H).json()[
+        "previous_engagement"]["id"] == eid  # fmt: skip
+    m = client.get(f"/engagements/{engagement(client_name, 2027)}/account-map", headers=H)
+    assert m.json()["previous_engagement"]["id"] == nxt
+
+
+def test_engagement_on_prefix_categories_keeps_v1():
+    eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,
+           "screening_params": {"account_categories": {"kas": ["11"]}}}  # fmt: skip
+    assert screening_params(eng)["contra_rule_set"] == "v1"
+    eng["screening_params"]["account_map"] = {"1101": "kas_bank"}
+    assert screening_params(eng)["contra_rule_set"] == "id-1"
+
+
+def _login(client, email, password):
+    r = client.post("/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_users_login_roles_and_actor(client):
+    # the seeded admin exists only if the test DB had no demo users before; create one via key
+    email = f"admin-{uuid.uuid4().hex[:8]}@demo.local"
+    r = client.post(
+        "/users", headers=H,
+        json={"email": email.upper(), "name": "Admin IT", "role": "admin", "password": "rahasia123"},
+    )  # fmt: skip
+    assert r.status_code == 201, r.text
+    assert r.json()["email"] == email and "password_hash" not in r.json()
+    assert client.post("/users", headers=H, json={"email": email, "name": "x", "role": "staff",
+                       "password": "rahasia123"}).status_code == 409  # fmt: skip
+    admin = _login(client, email, "rahasia123")
+    assert client.get("/auth/me", headers=admin).json()["role"] == "admin"
+
+    bad = client.post("/auth/login", json={"email": email, "password": "salah-salah"})
+    assert bad.status_code == 401
+    failed = sql(
+        "SELECT result FROM audit_log WHERE action = 'auth.login' AND params->>'email' = %s"
+        " ORDER BY id DESC LIMIT 1", (email,),
+    )  # fmt: skip
+    assert failed[0]["result"]["status"] == "failed"
+
+    staff_email = f"staf-{uuid.uuid4().hex[:8]}@demo.local"
+    staff_id = client.post(
+        "/users", headers=admin,
+        json={"email": staff_email, "name": "Sari Staf", "role": "staff", "password": "rahasia123"},
+    ).json()["id"]  # fmt: skip
+    staff = _login(client, staff_email, "rahasia123")
+    assert client.get("/users", headers=staff).status_code == 403
+    assert client.get("/auth/me", headers=H).status_code == 401  # API key is not a person
+
+    # author comes from the session, not from the body
+    eng = client.post(
+        "/engagements", headers=staff,
+        json={"client_name": "PT Auth", "period_start": "2026-01-01", "period_end": "2026-12-31"},
+    ).json()  # fmt: skip
+    e = client.post(
+        f"/engagements/{eng['id']}/workpaper", headers=staff,
+        json={"kind": "memo", "data": {"scope": "x"}, "author": "Orang Lain"},
+    )  # fmt: skip
+    assert e.status_code == 201, e.text
+    assert e.json()["author"] == "Sari Staf"
+    log = sql(
+        "SELECT actor FROM audit_log WHERE action = 'workpaper.memo'"
+        " AND params->>'engagement_id' = %s", (eng["id"],),
+    )  # fmt: skip
+    assert log[0]["actor"] == f"user:{staff_id}"
+    # API-key callers must still name the author
+    assert client.post(f"/engagements/{eng['id']}/workpaper", headers=H,
+                       json={"kind": "memo", "data": {"scope": "y"}}).status_code == 400  # fmt: skip
+
+    # self-lockout refused; deactivation revokes sessions
+    me_id = client.get("/auth/me", headers=admin).json()["id"]
+    assert client.patch(f"/users/{me_id}", headers=admin, json={"active": False}).status_code == 400
+    r = client.patch(f"/users/{staff_id}", headers=admin, json={"active": False})
+    assert r.status_code == 200 and r.json()["active"] is False
+    assert client.get("/auth/me", headers=staff).status_code == 401
+    assert client.post("/auth/login", json={"email": staff_email, "password": "rahasia123"}
+                       ).status_code == 401  # fmt: skip
+
+    # password change + logout
+    assert client.post("/auth/password", headers=admin,
+                       json={"current_password": "x", "new_password": "baru-12345"}
+                       ).status_code == 400  # fmt: skip
+    assert client.post("/auth/password", headers=admin,
+                       json={"current_password": "rahasia123", "new_password": "baru-12345"}
+                       ).status_code == 200  # fmt: skip
+    assert client.post("/auth/logout", headers=admin).status_code == 200
+    assert client.get("/auth/me", headers=admin).status_code == 401
+    _login(client, email, "baru-12345")
+
+
+def _user(client, role):
+    email = f"{role}-{uuid.uuid4().hex[:8]}@demo.local"
+    uid = client.post(
+        "/users", headers=H,
+        json={"email": email, "name": f"{role} {email[:12]}", "role": role, "password": "rahasia123"},
+    ).json()["id"]  # fmt: skip
+    return uid, _login(client, email, "rahasia123")
+
+
+def test_engagement_membership_scopes_access(client, bank_template):
+    a_id, a = _user(client, "staff")
+    b_id, b = _user(client, "staff")
+    m_id, m = _user(client, "manager")
+
+    eid = client.post(
+        "/engagements", headers=a,
+        json={"client_name": "PT Rahasia", "period_start": "2026-01-01", "period_end": "2026-12-31"},
+    ).json()["id"]  # fmt: skip
+    assert [x["id"] for x in client.get(f"/engagements/{eid}/members", headers=a).json()] == [a_id]
+    up = client.post(
+        "/uploads", headers=a,
+        files={"file": ("m.csv", io.BytesIO(RAW_CSV.encode("utf-8")), "text/csv")},
+        data={"template_id": bank_template["id"], "engagement_id": eid},
+    )  # fmt: skip
+    assert up.status_code == 201, up.text
+    uid = up.json()["id"]
+    # a free upload (no engagement) stays visible to everyone in the tenant
+    free = upload_csv(client, bank_template["id"]).json()["id"]
+
+    # non-member: the engagement and everything under it does not exist
+    assert eid not in [e["id"] for e in client.get("/engagements", headers=b).json()]
+    for path in (f"/engagements/{eid}", f"/engagements/{eid}/overview",
+                 f"/engagements/{eid}/workpaper", f"/engagements/{eid}/account-map",
+                 f"/engagements/{eid}/members", f"/uploads/{uid}"):  # fmt: skip
+        assert client.get(path, headers=b).status_code == 404, path
+    assert (
+        client.patch(f"/engagements/{eid}", headers=b, json={"client_name": "x"}).status_code == 404
+    )
+    listed = [u["id"] for u in client.get("/uploads", headers=b).json()]
+    assert uid not in listed and free in listed
+    assert client.get("/audit-log", headers=b).status_code == 403
+    assert client.get(f"/audit-log?upload_id={uid}", headers=b).status_code == 404
+    assert client.get(f"/audit-log?upload_id={uid}", headers=a).status_code == 200
+    assert client.post(
+        "/uploads", headers=b,
+        files={"file": ("m.csv", io.BytesIO(RAW_CSV.encode("utf-8")), "text/csv")},
+        data={"template_id": bank_template["id"], "engagement_id": eid},
+    ).status_code == 404  # fmt: skip
+
+    # staff cannot manage the team; a manager outside the team cannot see it
+    assert client.put(f"/engagements/{eid}/members", headers=a,
+                      json={"user_ids": [a_id, b_id]}).status_code == 403  # fmt: skip
+    assert client.put(f"/engagements/{eid}/members", headers=m,
+                      json={"user_ids": [m_id]}).status_code == 404  # fmt: skip
+    # admin (API key) adds the manager, the manager adds B and cannot drop himself
+    r = client.put(f"/engagements/{eid}/members", headers=H, json={"user_ids": [a_id, m_id]})
+    assert r.status_code == 200 and {x["id"] for x in r.json()} == {a_id, m_id}
+    assert client.put(f"/engagements/{eid}/members", headers=m,
+                      json={"user_ids": [a_id, b_id]}).status_code == 400  # fmt: skip
+    r = client.put(f"/engagements/{eid}/members", headers=m, json={"user_ids": [a_id, b_id, m_id]})
+    assert r.status_code == 200
+    assert client.get(f"/uploads/{uid}", headers=b).status_code == 200
+    log = sql(
+        "SELECT actor, result FROM audit_log WHERE action = 'engagement.members'"
+        " AND params->>'engagement_id' = %s ORDER BY id", (eid,),
+    )  # fmt: skip
+    assert log[-1]["actor"] == f"user:{m_id}" and log[-1]["result"]["added"] == [b_id]
+
+    # removal takes effect immediately and history is kept
+    client.put(f"/engagements/{eid}/members", headers=m, json={"user_ids": [b_id, m_id]})
+    assert client.get(f"/engagements/{eid}", headers=a).status_code == 404
+    rows = sql("SELECT removed_at FROM engagement_members WHERE engagement_id = %s AND user_id = %s",
+               (eid, a_id))  # fmt: skip
+    assert len(rows) == 1 and rows[0]["removed_at"] is not None
+    directory = client.get("/users/directory", headers=b).json()
+    assert b_id in [u["id"] for u in directory] and "email" not in directory[0]

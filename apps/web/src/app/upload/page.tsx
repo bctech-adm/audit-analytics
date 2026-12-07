@@ -90,11 +90,11 @@ function UploadForm() {
           <span className="muted block text-xs">{templates.find((t) => t.id === templateId)?.description}</span>
         </label>
         <label className="block space-y-1">
-          <span className="text-sm font-medium">File (.csv atau .xlsx)</span>
+          <span className="text-sm font-medium">File (.xlsx, .csv, atau .pdf)</span>
           <input
             className="block w-full text-sm"
             type="file"
-            accept=".csv,.xlsx"
+            accept=".csv,.xlsx,.pdf"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             required
           />

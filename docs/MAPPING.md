@@ -24,7 +24,14 @@ suggests `{sheet, delimiter, header_row, skip, fill_down}`; stored in `uploads.l
 - `layout = NULL` (older uploads): header = first non-blank row, nothing excluded.
 
 Not supported yet: two-row headers, one account per heading without an account column, data spread over several
-sheets, `.xls`.
+sheets, `.xls`, scanned PDF.
+
+## PDF sources (`mapping/pdf.py`)
+Text PDFs only (no OCR, no LLM; scans are rejected, max 300 pages). Tables drawn with lines are read cell by cell;
+otherwise columns are the x ranges separated by empty vertical strips, and a wrapped text line is joined to the row
+above. The grid then follows the same layout / mapping / validation steps; `text_only` skips page titles and footers.
+A PDF has no real cells: validation always adds a warning with the row count and extracted totals to agree to the
+document. Amounts with a suffix ("1.000,00 DB") are not supported yet.
 
 ## GL without journal numbers (`journal_key` transform)
 `mapping/journal_options.py` offers rules for `journal_no` with how well the resulting journals balance:
@@ -43,6 +50,12 @@ Client-supplied numbers are kept. Derived ones are `AUTO-nnnnn`, raise a validat
 - sign/columns: split or merge Debit/Kredit ↔ signed amount.
 - derived: e.g. running balance.
 Transforms are declarative (`transform_json` on `mapping_rules`) so they are stored, replayable, and logged.
+
+## Account categories for contra-account rules (`mapping/accounts.py`)
+Every GL account gets a category of the Indonesian chart (`ID_CATEGORIES`) for K11 rule set `id-1`.
+- Suggestion, in this order: confirmed earlier in this engagement → confirmed in the latest engagement of the same client (name without case/space differences) → old K11 prefix categories → keyword dictionary on the account name → leading digit of the account number (`rendah`).
+- Name and number disagreeing → `sedang`. No hint → no category; such accounts are reported as unmapped, never guessed.
+- Nothing is used until the auditor saves it (`PUT /engagements/{id}/account-map`, logged `account_map.confirm` with who, what changed and which suggestions were accepted). The form starts from confirmed categories only; high-confidence suggestions are taken with one click, the rest per account.
 
 ## LLM (optional, Phase 2)
 May produce the initial suggestion from headers + samples. Output is still a *suggestion* → confirmed → deterministic transform. Never let the LLM emit transformed data.

@@ -8,6 +8,7 @@ import { Badge, ErrorBox, Hash } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { canConfirmMapping, canRunAudit, formatCell, formatDate } from "@/lib/format";
 import { activeOption, applyRule, buildRules, initialRows, isPoorOption, type MappingRow } from "@/lib/mapping";
+import { useMe } from "@/lib/me";
 import { irrelevantReason } from "@/lib/relevance";
 import type {
   AuditEnqueued,
@@ -54,7 +55,7 @@ export default function UploadDetailPage() {
   // poor journal option the user explicitly accepted; another choice must be accepted again
   const [accepted, setAccepted] = useState<string | null>(null);
   const [rows, setRows] = useState<MappingRow[]>([]);
-  const [confirmedBy, setConfirmedBy] = useState("");
+  const me = useMe();
   const [validation, setValidation] = useState<ValidationSummary | null>(null);
   const [selectedTests, setSelectedTests] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -71,7 +72,6 @@ export default function UploadDetailPage() {
     if (initForms) {
       setRows(initialRows(d.template.fields, d.upload));
       setSelectedTests(d.template.default_tests);
-      if (d.upload.mapping?.confirmed_by) setConfirmedBy(d.upload.mapping.confirmed_by);
     }
   }, []);
 
@@ -111,7 +111,7 @@ export default function UploadDetailPage() {
     try {
       const res = await postJson<MappingResult>(`/uploads/${id}/mapping`, {
         rules,
-        confirmed_by: confirmedBy.trim(),
+        accept_poor_journal: poorOption && accepted === journalOption?.method,
       });
       apply(await fetchUploadData(id), false);
       setValidation(res.validation);
@@ -276,20 +276,11 @@ export default function UploadDetailPage() {
         )}
         {editable && (
           <div className="flex flex-wrap items-end gap-3">
-            <label className="space-y-1">
-              <span className="block text-sm font-medium">Dikonfirmasi oleh</span>
-              <input
-                className="input w-72"
-                type="text"
-                placeholder="auditor@example.com"
-                value={confirmedBy}
-                onChange={(e) => setConfirmedBy(e.target.value)}
-              />
-            </label>
+            {me && <span className="text-sm">Dikonfirmasi oleh {me.name}</span>}
             <button
               className="btn"
               onClick={confirmMapping}
-              disabled={busy || !confirmedBy.trim() || (poorOption && accepted !== journalOption?.method)}
+              disabled={busy || (poorOption && accepted !== journalOption?.method)}
             >
               {busy ? "Memproses…" : "Konfirmasi pemetaan & validasi"}
             </button>
