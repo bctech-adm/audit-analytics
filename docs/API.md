@@ -209,6 +209,11 @@ KKP Uji Jurnal workbook (JE-0, JE-2, JE-3, JE-3B contra accounts, JE-4 prefilled
 5. INSERT `audit_findings` per finding; audit_log `audit.test` per test (params, finding count, duration_ms).
 6. Run `done` (+`dataset_sha256`, `finished_at`), upload `done`, audit_log `audit.run` (result: status, totals).
    Any exception → run `failed` + `error`, upload `failed`, audit_log `audit.run` with the error. Returns run_id.
+   Failing only touches a run still `running` (a late error never overwrites a finished or reaped run).
+
+Stale-run reaper: the worker process checks every 5 min (and at start) for runs `running` longer than
+`STALE_AFTER_MINUTES` = 90 (> RQ `job_timeout` 3600 s) and fails them the same way, error
+"worker lost (stale run)" (covers a crashed container or OOM-killed work-horse).
 
 ## Stored row format (`raw_rows.data`)
 `{field_key: value}` for every template field: date → `"YYYY-MM-DD"`, number/currency → JSON number,
@@ -232,4 +237,5 @@ text → string, bool → bool, empty → `null`. `row_index` = 0-based data row
 ## Config (env)
 `DATABASE_URL`, `REDIS_URL`, `UPLOAD_DIR` (default `/data/uploads`), `SEED_API_KEY` (default `dev-api-key`),
 `MAX_UPLOAD_MB` (default 50), `DB_DIR` (migrations/seed root; default repo `db/`).
+`DATABASE_URL` is the non-owner role `audit_app` (migration 0008: SELECT/INSERT, UPDATE on uploads/audit_runs/engagements/users/user_sessions/engagement_members, no DELETE/TRUNCATE/DDL); `MIGRATION_DATABASE_URL` (schema owner, default `DATABASE_URL`) is used only at startup for migrations + seeds; `APP_DB_PASSWORD` enables `audit_app`'s login at startup. Later migrations must `GRANT UPDATE` explicitly when a new table needs it.
 web: `API_URL` (server-side, e.g. `http://api:8000`), `API_KEY` (server-side; injected by the web proxy).

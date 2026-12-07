@@ -8,7 +8,7 @@ import pytest
 from audit_engine.integrity.hashing import hash_records
 from psycopg.types.json import Jsonb
 
-from worker.jobs import run_audit_job
+from worker.jobs import STALE_AFTER_MINUTES, reap_stale_runs, run_audit_job
 
 FIELDS = [
     ("doc_no", "text"),
@@ -168,3 +168,50 @@ def test_run_audit_job_not_queued_is_rejected(conn):
     with pytest.raises(LookupError):
         run_audit_job(str(run_id))
     assert _run(conn, run_id)["status"] == "done"
+
+
+def _start(conn, run_id, minutes_ago: int) -> None:
+    """Simulate a worker that claimed the run and then died."""
+    conn.execute(
+        "UPDATE audit_runs SET status = 'running', started_at = now() - make_interval(mins => %s)"
+        " WHERE id = %s",
+        (minutes_ago, run_id),
+    )
+
+
+def test_reaper_fails_stale_run_and_logs(conn):
+    run_id = _seed(conn, test_codes=["duplicates"])
+    _start(conn, run_id, STALE_AFTER_MINUTES + 5)
+
+    assert run_id in reap_stale_runs()
+
+    run = _run(conn, run_id)
+    assert run["status"] == "failed"
+    assert run["error"] == "worker lost (stale run)"
+    assert run["finished_at"] is not None
+    assert run["upload_status"] == "failed"
+    last = _logs(conn, run_id)[-1]
+    assert (last["action"], last["actor"]) == ("audit.run", "worker")
+    assert last["result"]["status"] == "failed"
+    assert last["result"]["error"] == "worker lost (stale run)"
+
+    # a second pass (or a late error from the lost job) changes nothing and logs nothing
+    n_logs = len(_logs(conn, run_id))
+    assert run_id not in reap_stale_runs()
+    assert len(_logs(conn, run_id)) == n_logs
+
+
+def test_reaper_leaves_recent_running_and_finished_runs(conn):
+    recent = _seed(conn, test_codes=["duplicates"])
+    _start(conn, recent, STALE_AFTER_MINUTES - 5)
+    done = _seed(conn, test_codes=["duplicates"])
+    run_audit_job(str(done))
+    conn.execute(
+        "UPDATE audit_runs SET started_at = now() - interval '1 day' WHERE id = %s", (done,)
+    )
+
+    reaped = reap_stale_runs()
+
+    assert recent not in reaped and done not in reaped
+    assert _run(conn, recent)["status"] == "running"
+    assert _run(conn, done)["status"] == "done"

@@ -1,6 +1,18 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - F3 stale-run reaper:**
+- `worker.jobs.reap_stale_runs()`: runs `running` > 90 min (above RQ job_timeout 3600 s) -> `failed` "worker lost (stale run)", upload `failed`, audit_log `audit.run`; daemon thread in the worker (at start + every 5 min); `_mark_failed` now only fails a run still `running`
+- Verified: worker 16 integration (2 new) twice on throwaway Postgres 17; engine 226, api 27 unit, web 40; make lint clean; worker image rebuilt + restarted (no reaper errors as `audit_app`); smoke OK. `make smoke` itself failed in the web image build (Docker `os error 11`, out of threads; environment, not code), so smoke ran via `compose up --wait` + `scripts/smoke.py`
+- **Next:** A1 sign-off levels
+
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) — F2 non-owner DB role:**
+- Migration 0008 role `audit_app` (no DELETE/TRUNCATE/DDL; UPDATE only on 6 status tables); api startup migrates/seeds via `MIGRATION_DATABASE_URL` (owner) and sets the role password from `APP_DB_PASSWORD`; compose api/worker `DATABASE_URL` = `audit_app`
+- API + worker integration tests now run requests/jobs as `audit_app` (any missing grant fails the suite); new `test_app_role_cannot_tamper` (disable trigger, truncate, delete, drop trigger, fake migration → InsufficientPrivilege)
+- Verified: API 54 integration on throwaway Postgres 17, twice; worker 14; engine 226, web 40; make lint clean; make build + up on the existing DB volume (0008 applied), api/worker connect as `audit_app`, `make smoke` OK (run done, hash verified), web/login 200
+- Open: `.env.example` not updated (Claude cannot read it) → add `APP_DB_PASSWORD=` there by hand; production must set a real `APP_DB_PASSWORD`
+- **Next:** F3 stale-run reaper, then A1 sign-off levels
+
 **Done (2026-12-07, branch `feat/je-testing`, uncommitted) — F1b engagement membership:**
 - Migration 0007 `engagement_members` (no delete, `removed_at` history); `Tenant.engagement_clause` applied in `load_engagement` / `load_upload` / `load_run` (now take the Tenant, so no call site can skip it) and in the engagement/upload/run lists; non-admin audit log must be filtered by upload/run
 - `GET/PUT /engagements/{id}/members` (admin, or manager/partner on the team), `GET /users/directory`; creator auto-member
@@ -84,9 +96,9 @@
 **How to try it:** `make smoke` then open http://127.0.0.1:3100 (API: http://127.0.0.1:8000, key `dev-api-key`).
 
 **Next / TODO:**
-1. Separate DB roles: run api/worker as non-owner (INSERT/SELECT + status UPDATE) so triggers can't be disabled
+1. ~~Separate DB roles~~ done (F2, migration 0008)
 2. Real auth (users/JWT) instead of one API key per tenant; web proxy currently injects a single key
-3. Stale-run reaper for runs stuck in `running` (worker crash)
+3. ~~Stale-run reaper~~ done (F3)
 4. `join_match`: switch to the new auxiliary-dataset mechanism (`datasets=["other"]`) instead of inline `other_rows`
 5. CI: add a Postgres service + `TEST_DATABASE_URL` so API/worker integration tests run in CI (they skip today)
 6. CLAUDE.md says tests return a "findings DataFrame"; implementation returns `list[Finding]` (per ENGINE.md) — align wording

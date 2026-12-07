@@ -23,6 +23,15 @@ class IntegrityCheckError(RuntimeError):
     """raw_rows no longer hash to uploads.dataset_sha256."""
 
 
+class StaleRunError(RuntimeError):
+    """A run stayed 'running' past the reaper threshold: its worker died mid-job."""
+
+
+# Must exceed the RQ job_timeout (3600 s, apps/api/app/queue.py): a live job is killed and
+# marked failed by RQ before the reaper would ever touch it.
+STALE_AFTER_MINUTES = 90
+
+
 def _finite(obj):
     """NaN/Inf -> None: Postgres jsonb rejects non-finite numbers."""
     if isinstance(obj, float):
@@ -178,18 +187,48 @@ def _persist(conn, run, upload, dataset_sha256, row_count, result: RunResult) ->
         )
 
 
-def _mark_failed(run: dict, exc: Exception) -> None:
-    """Record the failure on a fresh connection (the job's one may be broken)."""
+def reap_stale_runs(older_than_minutes: int = STALE_AFTER_MINUTES) -> list:
+    """Fail runs stuck in 'running' longer than the threshold (worker crashed or was
+    OOM-killed, so no except-block ever ran). Same failure path + audit_log as a job error.
+    Returns the reaped run ids."""
+    with db.connect() as conn:
+        stale = conn.execute(
+            "SELECT * FROM audit_runs WHERE status = 'running'"
+            " AND started_at < now() - make_interval(mins => %s) ORDER BY started_at",
+            (older_than_minutes,),
+        ).fetchall()
+    reaped = []
+    for run in stale:
+        exc = StaleRunError(
+            f"run started at {run['started_at'].isoformat()} still running after"
+            f" {older_than_minutes} min; worker lost"
+        )
+        if _mark_failed(run, exc):
+            reaped.append(run["id"])
+    return reaped
+
+
+def _mark_failed(run: dict, exc: Exception) -> bool:
+    """Record the failure on a fresh connection (the job's one may be broken).
+
+    Only a run still 'running' is failed, so the reaper and a late job error never
+    overwrite each other or a finished run. Returns whether this call failed the run."""
     if isinstance(exc, IntegrityCheckError):
         error, detail = "integrity check failed", str(exc)
+    elif isinstance(exc, StaleRunError):
+        error, detail = "worker lost (stale run)", str(exc)
     else:
         error = detail = f"{type(exc).__name__}: {exc}"
     with db.connect() as conn, conn.transaction():
-        conn.execute(
-            "UPDATE audit_runs SET status = 'failed', error = %s, finished_at = now()"
-            " WHERE id = %s",
-            (error, run["id"]),
-        )
+        if (
+            conn.execute(
+                "UPDATE audit_runs SET status = 'failed', error = %s, finished_at = now()"
+                " WHERE id = %s AND status = 'running' RETURNING id",
+                (error, run["id"]),
+            ).fetchone()
+            is None
+        ):
+            return False
         conn.execute(
             "UPDATE uploads SET status = 'failed', error = %s, updated_at = now() WHERE id = %s",
             (error, run["upload_id"]),
@@ -207,3 +246,4 @@ def _mark_failed(run: dict, exc: Exception) -> None:
             upload_id=run["upload_id"],
             run_id=run["id"],
         )
+    return True
