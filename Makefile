@@ -8,19 +8,19 @@ PY_APPS := apps/engine apps/api apps/worker
 
 setup:   ## install deps, copy .env
 	@test -f .env || cp .env.example .env
-	@for d in $(PY_APPS); do (cd $$d && uv sync); done
-	@test -f apps/web/package.json && (cd apps/web && npm ci) || echo "web: not initialized yet (see apps/web/README.md)"
+	@for d in $(PY_APPS); do (cd $$d && uv sync) || exit 1; done
+	@if [ -f apps/web/package.json ]; then cd apps/web && npm ci; else echo "web: not initialized yet (see apps/web/README.md)"; fi
 
 dev:     ## run full stack locally
 	$(COMPOSE) up
 
 lint:    ## lint + format check
-	@for d in $(PY_APPS); do (cd $$d && uv run ruff check . && uv run ruff format --check .); done
-	@test -f apps/web/package.json && (cd apps/web && npm run lint && npx tsc --noEmit) || echo "web: n/a (not initialized)"
+	@for d in $(PY_APPS); do (cd $$d && uv run ruff check . && uv run ruff format --check .) || exit 1; done
+	@if [ -f apps/web/package.json ]; then cd apps/web && npm run lint && npx tsc --noEmit; else echo "web: n/a (not initialized)"; fi
 
 test:    ## unit/integration tests
-	@for d in $(PY_APPS); do (cd $$d && uv run pytest -q); done
-	@test -f apps/web/package.json && (cd apps/web && npx vitest run) || echo "web: n/a (not initialized)"
+	@for d in $(PY_APPS); do (cd $$d && uv run pytest -q) || exit 1; done
+	@if [ -f apps/web/package.json ]; then cd apps/web && npx vitest run; else echo "web: n/a (not initialized)"; fi
 
 build:   ## build docker images
 	$(COMPOSE) build
