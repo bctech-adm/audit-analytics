@@ -319,3 +319,25 @@ def test_review_note_rules():
         wp.validate_data("review_note", None, {**data, "target_ref": "xx"})
     with pytest.raises(ValueError):
         wp.validate_data("review_note", None, {**data, "text": ""})
+
+
+def test_adjustment_validation_and_numbering():
+    data = {"type": "AJE", "reason": "Akrual gaji Desember",
+            "lines": [{"account": " 6101 ", "debit": 250}, {"account": "2103", "credit": 250}]}  # fmt: skip
+    out = wp.validate_data("adjustment", None, data)
+    assert out["lines"][0] == {"account": "6101", "debit": 250.0, "credit": 0.0}
+    assert out["finding_ref"] == "" and out["deleted"] is False
+    with pytest.raises(ValueError, match="tidak seimbang"):
+        wp.validate_data("adjustment", None, {**data, "lines": data["lines"][:1] * 2})
+    with pytest.raises(ValueError):
+        wp.validate_data("adjustment", None, {**data, "type": "XJE"})
+    # a deleted version need not balance (it only removes the entry)
+    wp.validate_data("adjustment", "AJE-1", {**data, "lines": [], "deleted": True})
+
+    def e(ref):
+        return {"kind": "adjustment", "ref": ref}
+
+    entries = [e("AJE-1"), e("AJE-2"), e("RJE-1"), {"kind": "finding", "ref": "7"}]
+    assert wp.next_adjustment_ref(entries, "AJE") == "AJE-3"
+    assert wp.next_adjustment_ref(entries, "PAJE") == "PAJE-1"
+    assert sorted(["AJE-10", "AJE-2", "RJE-1"], key=wp._ref_key) == ["AJE-2", "AJE-10", "RJE-1"]

@@ -11,6 +11,7 @@ from datetime import date
 from typing import Literal
 
 import psycopg
+from audit_engine.adjustments import adjusted_tb
 from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
@@ -18,6 +19,7 @@ from pydantic import BaseModel
 from app import db, workpaper
 from app.auth import Conn, CurrentTenant
 from app.routes.engagements import latest_gl_run_id, load_engagement
+from app.routes.uploads import latest_dataset
 
 router = APIRouter()
 
@@ -26,7 +28,7 @@ SNAPSHOT_KEYS = ("posting_date", "debit_accounts", "credit_accounts", "criteria"
 
 
 class EntryIn(BaseModel):
-    kind: Literal["memo", "je_test", "topside", "finding", "signoff", "review_note"]
+    kind: Literal["memo", "je_test", "topside", "finding", "signoff", "review_note", "adjustment"]
     ref: str | None = None
     data: dict
     author: str | None = None  # ignored for logged-in users (their name is used)
@@ -58,6 +60,23 @@ def journal_snapshot(conn: psycopg.Connection, run_id, journal_no: str) -> dict:
         "value": d["debit_total"],
         **{k: d.get(k) for k in SNAPSHOT_KEYS},
     }
+
+
+def tb_balances(conn: psycopg.Connection, upload_id) -> list[dict]:
+    """Closing balance per account of an ingested TB (Dr +, Cr -)."""
+    roles = conn.execute(
+        "SELECT t.roles_json AS roles FROM uploads u JOIN templates t ON t.id = u.template_id"
+        " WHERE u.id = %s",
+        (upload_id,),
+    ).fetchone()["roles"]
+    return conn.execute(
+        "SELECT data->>%(account)s AS account, max(data->>%(name)s) AS name,"
+        " coalesce(sum((data->>%(closing)s)::numeric), 0)::float AS closing"
+        " FROM raw_rows WHERE upload_id = %(upload)s AND data->>%(account)s IS NOT NULL"
+        " GROUP BY 1 ORDER BY 1",
+        {"account": roles["account"], "name": roles["account_name"],
+         "closing": roles["closing"], "upload": upload_id},
+    ).fetchall()  # fmt: skip
 
 
 def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
@@ -137,6 +156,30 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
             else:
                 ref = workpaper.next_ref(entries, "review_note")
                 data["opened_by"] = str(tenant.user_id)
+        if body.kind == "adjustment":
+            prev = next((e for e in workpaper.current(entries)["adjustment"] if e["ref"] == ref),
+                        None) if ref else None  # fmt: skip
+            if ref and not prev:
+                raise HTTPException(status_code=404, detail=f"penyesuaian {ref} tidak ada")
+            if prev and prev["data"]["type"] != data["type"]:
+                raise HTTPException(status_code=400, detail="tipe penyesuaian tidak bisa diubah")
+            ref = ref or workpaper.next_adjustment_ref(entries, data["type"])
+            tb_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance")
+            if not tb_id:
+                raise HTTPException(status_code=409, detail="belum ada neraca saldo (TB)")
+            if not data["deleted"]:
+                known = {a["account"] for a in tb_balances(conn, tb_id)}
+                unknown = sorted({ln["account"] for ln in data["lines"]} - known)
+                if unknown:
+                    raise HTTPException(
+                        status_code=400, detail=f"akun tidak ada di TB: {', '.join(unknown)}"
+                    )
+                finds = {e["ref"] for e in workpaper.current(entries)["finding"]}
+                if data["finding_ref"] and data["finding_ref"] not in finds:
+                    raise HTTPException(
+                        status_code=400, detail=f"temuan {data['finding_ref']} tidak ada"
+                    )
+            data["tb_upload_id"] = str(tb_id)
         if body.kind == "je_test":
             run_id = latest_gl_run_id(conn, tenant.id, engagement_id)
             if not run_id:
@@ -176,3 +219,32 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
             result={"entry_id": row["id"], "data": data},
         )
     return row
+
+
+@router.get("/engagements/{engagement_id}/adjusted-tb")
+def get_adjusted_tb(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
+    """Adjusted TB computed on demand: latest ingested TB + current AJE/RJE (PAJE listed)."""
+    load_engagement(conn, tenant, engagement_id)
+    tb_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance")
+    adj = workpaper.current(load_entries(conn, engagement_id))["adjustment"]
+    tb = tb_balances(conn, tb_id) if tb_id else []
+    rows = adjusted_tb(tb, [e["data"] for e in adj])
+    sha = (
+        tb_id
+        and conn.execute("SELECT dataset_sha256 FROM uploads WHERE id = %s", (tb_id,)).fetchone()[
+            "dataset_sha256"
+        ]
+    )
+    keys = ("unadjusted", "aje", "rje", "adjusted", "paje")
+    return {
+        "tb_upload_id": str(tb_id) if tb_id else None,
+        "tb_dataset_sha256": sha,
+        "rows": rows,
+        "totals": {k: round(sum(r[k] for r in rows), 2) for k in keys},
+        # entries made against an older TB upload: re-check them against the current one
+        "entries_on_other_tb": [
+            e["ref"]
+            for e in adj
+            if e["data"].get("tb_upload_id") != (str(tb_id) if tb_id else None)
+        ],
+    }

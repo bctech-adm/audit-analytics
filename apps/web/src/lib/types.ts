@@ -454,7 +454,7 @@ export interface RollforwardRow {
 
 export type Tick = "✓" | "✗" | "N/A" | null;
 export type Attributes = Partial<Record<"A" | "B" | "C" | "D" | "E", Tick>>;
-export type WpKind = "memo" | "je_test" | "topside" | "finding" | "signoff" | "review_note";
+export type WpKind = "memo" | "je_test" | "topside" | "finding" | "signoff" | "review_note" | "adjustment";
 
 export interface WpEntry<T = Record<string, unknown>> {
   id: number;
@@ -533,6 +533,41 @@ export interface ReviewNoteData {
   opened_by?: string;
 }
 
+export type AdjustmentType = "AJE" | "RJE" | "PAJE";
+
+export interface AdjustmentLine {
+  account: string;
+  debit: number;
+  credit: number;
+}
+
+export interface AdjustmentData {
+  type: AdjustmentType;
+  lines: AdjustmentLine[];
+  reason: string;
+  finding_ref?: string;
+  deleted?: boolean;
+  tb_upload_id?: string;
+}
+
+export interface AdjustedTbRow {
+  account: string;
+  name: string | null;
+  unadjusted: number;
+  aje: number;
+  rje: number;
+  adjusted: number;
+  paje: number;
+}
+
+export interface AdjustedTb {
+  tb_upload_id: string | null;
+  tb_dataset_sha256: string | null;
+  rows: AdjustedTbRow[];
+  totals: Record<"unadjusted" | "aje" | "rje" | "adjusted" | "paje", number>;
+  entries_on_other_tb: string[];
+}
+
 export interface WorkpaperSummary {
   je_tested: number;
   je_tested_value: number;
@@ -545,6 +580,7 @@ export interface WorkpaperSummary {
   misstatement_total: number;
   fraud_indications: number;
   notes_open: number;
+  adjustments: Record<AdjustmentType, number>;
 }
 
 export interface Workpaper {
@@ -555,6 +591,7 @@ export interface Workpaper {
     finding: WpEntry<FindingData>[];
     signoff: WpEntry<SignoffData>[];
     review_note: WpEntry<ReviewNoteData>[];
+    adjustment: WpEntry<AdjustmentData>[];
   };
   summary: WorkpaperSummary;
   state_hash: string;

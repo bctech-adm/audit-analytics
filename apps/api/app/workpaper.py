@@ -9,6 +9,7 @@ import hashlib
 import json
 from typing import Literal
 
+from audit_engine.adjustments import check_lines
 from pydantic import BaseModel, ConfigDict, Field
 
 Tick = Literal["✓", "✗", "N/A"] | None
@@ -104,6 +105,22 @@ class ReviewNoteData(_Base):
     status: Literal["open", "answered", "closed"] = "open"
 
 
+class AdjustmentLine(_Base):
+    account: str
+    debit: float = 0
+    credit: float = 0
+
+
+class AdjustmentData(_Base):
+    """AJE / RJE / PAJE (audit_engine.adjustments). The server adds tb_upload_id."""
+
+    type: Literal["AJE", "RJE", "PAJE"]
+    lines: list[AdjustmentLine]
+    reason: str = Field(min_length=1)
+    finding_ref: str = ""
+    deleted: bool = False
+
+
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
     "je_test": JeTestData,
@@ -111,6 +128,7 @@ MODELS: dict[str, type[_Base]] = {
     "finding": FindingData,
     "signoff": SignoffData,
     "review_note": ReviewNoteData,
+    "adjustment": AdjustmentData,
 }
 
 
@@ -124,7 +142,13 @@ def validate_data(kind: str, ref: str | None, data: dict) -> dict:
         raise ValueError("memo ref must be 'je0'")
     if kind in ("je_test", "topside") and not (ref or "").strip():
         raise ValueError(f"{kind} needs a ref")
-    return MODELS[kind].model_validate(data).model_dump(mode="json")
+    out = MODELS[kind].model_validate(data).model_dump(mode="json")
+    if kind == "adjustment":
+        for ln in out["lines"]:
+            ln["account"] = ln["account"].strip()
+        if not out["deleted"]:
+            check_lines(out["lines"])
+    return out
 
 
 def attribute_result(attrs: dict | None) -> str:
@@ -150,13 +174,23 @@ def current(entries: list[dict]) -> dict[str, list[dict]]:
 
 
 def _ref_key(ref: str):
-    return (0, int(ref), "") if ref.isdigit() else (1, 0, ref)
+    if ref.isdigit():
+        return (0, int(ref), "")
+    head, _, n = ref.rpartition("-")  # AJE-2 before AJE-10
+    return (1, head, int(n)) if head and n.isdigit() else (1, ref, 0)
 
 
 def next_ref(entries: list[dict], kind: str) -> str:
     """Next sequential number for auto-numbered kinds (finding, review_note)."""
     nums = [int(e["ref"]) for e in entries if e["kind"] == kind and e["ref"].isdigit()]
     return str(max(nums, default=0) + 1)
+
+
+def next_adjustment_ref(entries: list[dict], type_: str) -> str:
+    """Adjustments are numbered per type: AJE-1, AJE-2, RJE-1 ..."""
+    nums = [int(n) for e in entries if e["kind"] == "adjustment"
+            for t, _, n in [e["ref"].partition("-")] if t == type_ and n.isdigit()]  # fmt: skip
+    return f"{type_}-{max(nums, default=0) + 1}"
 
 
 def review_note_error(
@@ -240,4 +274,8 @@ def summary(cur: dict[str, list[dict]]) -> dict:
         "misstatement_total": round(sum(e["data"].get("misstatement") or 0 for e in finds), 2),
         "fraud_indications": sum(e["data"]["category"] == "Indikasi kecurangan" for e in finds),
         "notes_open": open_notes(cur),
+        "adjustments": {
+            t: sum(e["data"]["type"] == t for e in cur["adjustment"])
+            for t in ("AJE", "RJE", "PAJE")
+        },
     }

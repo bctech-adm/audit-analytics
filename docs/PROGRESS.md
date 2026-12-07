@@ -1,7 +1,14 @@
 # Progress
 
 ## Current
-**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - B1 TB -> FS grouping:**
+**Done (2026-12-07, branch `feat/je-testing`, committed) - B2 adjusting entries + adjusted TB:**
+- Engine `audit_engine/adjustments.py` (pure): `check_lines()` (>= 2 lines, one positive side, debit = credit, in cents), `adjusted_tb(tb, entries)` = TB closing + AJE + RJE; PAJE listed, not posted
+- API: `wp_entries kind=adjustment` (migration 0011 widens the kind check), refs per type `AJE-n/RJE-n/PAJE-n`, type fixed per ref, accounts must be in the latest TB, `finding_ref` must exist, server pins `tb_upload_id`; delete = new version `deleted`; summary `adjustments` counts; `GET /engagements/{id}/adjusted-tb` (TB sha256, totals, `entries_on_other_tb`)
+- Web: page `/engagements/[id]/penyesuaian` (list, edit = new version, delete, balanced-entry form with TB account list, adjusted TB table), link on the engagement hero
+- Verified: make lint clean; make test: engine 275, api 30 unit, worker 8, web 47; tsc OK; API integration 29 passed twice + worker 16 on throwaway Postgres 17 (new `test_adjustments_and_adjusted_tb`); make build + up, 0011 applied on the existing volume, `scripts/smoke.py` OK, web 200 (also `/penyesuaian`)
+- **Next:** B3 lead sheets per FS line (unadjusted / AJE / RJE / audited / PY), drill-down, KKP export with sha256
+
+**Done (2026-12-07, branch `feat/je-testing`, committed d383da5) - B1 TB -> FS grouping:**
 - Engine `mapping/fs_lines.py`: fixed SAK chart `sak-1` (31 lines in 6 sections, frozen), `suggest_fs_line(name, category)` = category default + keyword refinement within the category, `check_fs_map()`
 - Migration 0010 `engagements.fs_grouping` `{fs_line_set, fs_map}`; `/account-map` GET adds TB accounts without GL activity, `fs_suggestion` (confirmed -> previous engagement of the client -> dictionary; confidence = category's) + `fs_lines`; PUT takes optional `fs_map` (omitted = unchanged, bad line -> 400), logged in `account_map.confirm` (`fs_map`, TB dataset SHA-256, per-account `fs.decisions`); PATCH cannot set it
 - Web Akun page: "Pos laporan keuangan" column, one-click accept of high-confidence categories + lines, coverage line

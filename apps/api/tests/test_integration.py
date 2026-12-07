@@ -901,6 +901,75 @@ def test_fs_lines_suggest_confirm_and_reuse(client):
     assert s["2301"]["source"] == "penugasan sebelumnya"
 
 
+def test_adjustments_and_adjusted_tb(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={
+        "client_name": f"PT AJE {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    })  # fmt: skip
+    eid = r.json()["id"]
+    url = f"/engagements/{eid}/workpaper"
+
+    def post(data, ref=None):
+        return client.post(url, headers=H, json={"kind": "adjustment", "ref": ref, "data": data,
+                                                 "author": "auditor"})  # fmt: skip
+
+    aje = {"type": "AJE", "reason": "Tambahan cadangan piutang",
+           "lines": [{"account": "4101", "debit": 100000}, {"account": "1209", "credit": 100000}]}  # fmt: skip
+    assert post(aje).status_code == 409  # no TB yet
+    _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    tb = client.get(f"/engagements/{eid}/adjusted-tb", headers=H).json()
+    base = {x["account"]: x for x in tb["rows"]}
+    assert tb["tb_dataset_sha256"] and tb["totals"]["aje"] == 0
+    assert tb["totals"]["adjusted"] == tb["totals"]["unadjusted"]
+
+    bad = {**aje, "lines": [{"account": "4101", "debit": 100000}, {"account": "1209", "credit": 1}]}
+    assert post(bad).status_code == 400
+    r = post({**aje, "lines": [aje["lines"][0], {"account": "9999", "credit": 100000}]})
+    assert r.status_code == 400 and "9999" in r.text
+    assert post({**aje, "finding_ref": "42"}).status_code == 400
+    r = post(aje)
+    assert r.status_code == 201 and r.json()["ref"] == "AJE-1"
+    assert r.json()["data"]["tb_upload_id"] == tb["tb_upload_id"]
+    rje = {"type": "RJE", "reason": "Reklas uang muka",
+           "lines": [{"account": "2401", "debit": 50000}, {"account": "2101", "credit": 50000}]}  # fmt: skip
+    assert post(rje).json()["ref"] == "RJE-1"
+    paje = {"type": "PAJE", "reason": "Di bawah batas trivial",
+            "lines": [{"account": "1101", "debit": 10}, {"account": "4101", "credit": 10}]}  # fmt: skip
+    assert post(paje).json()["ref"] == "PAJE-1"
+    assert post({**aje, "type": "RJE"}, ref="AJE-1").status_code == 400  # type is fixed
+
+    tb = client.get(f"/engagements/{eid}/adjusted-tb", headers=H).json()
+    rows = {x["account"]: x for x in tb["rows"]}
+    assert rows["4101"]["adjusted"] == base["4101"]["unadjusted"] + 100000
+    assert rows["1209"]["adjusted"] == base["1209"]["unadjusted"] - 100000
+    assert rows["2401"]["rje"] == 50000 and rows["1101"]["paje"] == 10
+    assert rows["1101"]["adjusted"] == base["1101"]["unadjusted"]  # passed: not posted
+    assert tb["totals"]["adjusted"] == tb["totals"]["unadjusted"]
+    assert tb["entries_on_other_tb"] == []
+
+    # removing an entry = a new version; the TB rows in raw_rows never change
+    r = post({**aje, "deleted": True}, ref="AJE-1")
+    assert r.status_code == 201
+    versions = client.get(f"{url}/history", headers=H,
+                          params={"kind": "adjustment", "ref": "AJE-1"}).json()  # fmt: skip
+    assert [v["data"]["deleted"] for v in versions] == [True, False]
+    tb = client.get(f"/engagements/{eid}/adjusted-tb", headers=H).json()
+    assert {x["account"]: x for x in tb["rows"]}["4101"]["adjusted"] == base["4101"]["unadjusted"]
+    wp = client.get(url, headers=H).json()
+    assert [e["ref"] for e in wp["entries"]["adjustment"]] == ["PAJE-1", "RJE-1"]
+    assert wp["summary"]["adjustments"] == {"AJE": 0, "RJE": 1, "PAJE": 1}
+    assert post(aje).json()["ref"] == "AJE-2"  # numbers are never reused
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'workpaper.adjustment'"
+              " AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
+    assert len(log) == 5
+    assert {"account": "1209", "debit": 0.0, "credit": 100000.0} in log[0]["result"]["data"][
+        "lines"
+    ]
+
+
 def test_engagement_on_prefix_categories_keeps_v1():
     eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,
            "screening_params": {"account_categories": {"kas": ["11"]}}}  # fmt: skip
