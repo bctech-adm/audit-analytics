@@ -1,12 +1,20 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/je-testing`) - C1 engagement stages & checklists (batch 5 started):**
+- Engine `audit_engine/checklists.py`: STAGES, fixed SA checklist (23 items, version `sa-2026.1`), pure `open_required()` (gate only at reporting, by required items of earlier stages)
+- DB `0014_stages.sql` (`engagements.stage`, wp kind `checklist`); API `routes/stages.py`: `GET /checklist`, `PUT /checklist/{code}` (logs `workpaper.checklist`, N/A needs note), `PUT /stage` (409 with open items unless `override_reason`, `archived` refused until C5, logs `engagement.stage`); checklist excluded from sign-off `state_hash`; docs API.md, DATA-MODEL.md, DECISIONS.md
+- Web: page `/engagements/[id]/tahapan` (stepper, per-stage checklist, move form with override reason on 409), hero link + "Tahap" field
+- Verified: make lint exit 0; make test exit 0: engine 303, api 30 unit, worker 8, web 47; tsc OK; API integration 34 passed twice on throwaway Postgres 17 (new `test_stage_checklist_gate_and_override`); make build + up, 0014 applied, `scripts/smoke.py` OK, live checklist 200 / item PUT 200 / stage→reporting 409 with open items, web `/tahapan` 200
+
+- **Next:** C3 risk register → response
+
 **Done (2026-12-08, branch `feat/je-testing`) - A4 evidence attachments (ROADMAP batch 4 complete):**
 - DB `0013_evidence.sql` (insert-only `evidence`, unique per engagement/target/sha256); storage `store_evidence()` write-once per tenant by content hash + `read_verified()`
 - API `GET/POST /engagements/{id}/evidence`, `GET .../evidence/{eid}/file` (re-hash → 409 on tamper, nosniff + CSP sandbox), logs `evidence.attach`; targets = current JE-4/JE-5/JE-6 refs + sak-1 FS lines; KKP JE + lead sheets get a "Bukti" sheet (engine `reports/evidence.py`); docs API.md, DATA-MODEL.md, DECISIONS.md
 - Web: page `/engagements/[id]/bukti` (attach form, list, open file), hero link; proxy passes nosniff/CSP headers
 - Verified: make lint exit 0; make test exit 0: engine 299, api 30 unit, worker 8, web 47; tsc OK; API integration 33 passed twice on throwaway Postgres 17 (new `test_evidence_attach_dedup_integrity_and_kkp` + 2 app-role tamper cases); make build + up, 0013 applied, `scripts/smoke.py` OK, live attach 201 / dedup 200 / download 200 same bytes, web `/bukti` 200
-- **Next:** batch 5 (C1 engagement stages & checklists)
+- **Next:** batch 5 (C1 engagement stages & checklists) — done above
 
 **Done (2026-12-08, branch `feat/je-testing`) - C2 materiality calculator:**
 - Engine `audit_engine/materiality.py`: pure `benchmarks()` (TB closing via confirmed FS map: revenue, total assets, PBT, equity) + `calculate()` (OM/PM/trivial, typical-range flags)

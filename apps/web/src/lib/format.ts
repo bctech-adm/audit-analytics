@@ -39,3 +39,13 @@ export function canRunAudit(status: string, datasetSha256: string | null): boole
 export function canConfirmMapping(status: string): boolean {
   return status === "uploaded" || status === "mapping";
 }
+
+// C1 stage labels (same as audit_engine.checklists.STAGE_LABELS).
+export const STAGE_LABELS: Record<string, string> = {
+  acceptance: "Penerimaan perikatan",
+  planning: "Perencanaan",
+  risk: "Penilaian risiko",
+  response: "Respons risiko",
+  reporting: "Pelaporan",
+  archived: "Arsip",
+};

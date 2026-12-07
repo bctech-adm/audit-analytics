@@ -20,7 +20,7 @@ import {
   type Tab,
 } from "@/lib/dashboard";
 import { mergeScreening } from "@/lib/account-map";
-import { formatDate } from "@/lib/format";
+import { formatDate, STAGE_LABELS } from "@/lib/format";
 import {
   formatDay,
   formatInt,
@@ -156,6 +156,7 @@ export default function EngagementPage() {
                   formatRp(eng.performance_materiality),
                 ],
                 ["Tanggal neraca", formatDay(eng.balance_date)],
+                ["Tahap", STAGE_LABELS[eng.stage] ?? eng.stage],
               ].map(([k, v]) => (
                 <div key={k}>
                   <dt className="text-xs text-white/60">{k}</dt>
@@ -218,6 +219,9 @@ export default function EngagementPage() {
           )}
           <Link className="btn-hero" href={`/engagements/${eng.id}/tim`}>
             Tim
+          </Link>
+          <Link className="btn-hero" href={`/engagements/${eng.id}/tahapan`}>
+            Tahapan &amp; checklist
           </Link>
           <Link
             className="btn-hero"

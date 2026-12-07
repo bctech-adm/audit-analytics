@@ -1360,3 +1360,53 @@ def test_app_role_cannot_tamper(client, stmt):
     """The runtime role (client fixture enabled its login) is not the owner: no DDL, no delete."""
     with psycopg.connect(APP_DB) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
         conn.execute(stmt)
+
+
+def test_stage_checklist_gate_and_override(client):
+    r = client.post("/engagements", headers=H, json={
+        "client_name": f"PT C1 {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    })  # fmt: skip
+    eid = r.json()["id"]
+    assert r.json()["stage"] == "acceptance"
+    ck = client.get(f"/engagements/{eid}/checklist", headers=H).json()
+    required = ck["open_required"]
+    assert ck["stage"] == "acceptance" and "acc-1" in required and "acc-3" not in required
+
+    def item(code, status, note=""):
+        return client.put(f"/engagements/{eid}/checklist/{code}", headers=H,
+                          json={"status": status, "note": note, "author": "auditor"})  # fmt: skip
+
+    def stage(s, reason=""):
+        return client.put(f"/engagements/{eid}/stage", headers=H,
+                          json={"stage": s, "override_reason": reason})  # fmt: skip
+
+    assert item("nope-1", "done").status_code == 404
+    assert item("acc-3", "na").status_code == 400  # N/A without a reason
+    assert stage("planning").status_code == 200  # earlier stages are not gated
+    r = stage("reporting")
+    assert r.status_code == 409 and "acc-1" in r.json()["detail"]
+    for code in required[:-1]:
+        assert item(code, "done").status_code == 200
+    r = item(required[-1], "na", "tidak relevan")
+    assert r.status_code == 200 and r.json()["open_required"] == []
+    assert item(required[0], "open").json()["open_required"] == [required[0]]  # reopened
+    r = stage("reporting", "dikerjakan paralel, ditutup sebelum laporan")
+    assert r.status_code == 200 and r.json()["stage"] == "reporting"
+    assert stage("reporting").status_code == 400  # already there
+    assert stage("archived").status_code == 400  # C5 only
+    assert stage("response").status_code == 200  # moving back is allowed (logged)
+
+    logs = sql("SELECT params, result FROM audit_log WHERE action = 'engagement.stage'"
+               " AND params->>'engagement_id' = %s ORDER BY id", (eid,))  # fmt: skip
+    assert [(lg["result"]["before"], lg["result"]["after"]) for lg in logs] == [
+        ("acceptance", "planning"),
+        ("planning", "reporting"),
+        ("reporting", "response"),
+    ]
+    assert logs[1]["result"]["open_required"] == [required[0]] and logs[1]["result"]["overridden"]
+    assert logs[1]["params"]["override_reason"].startswith("dikerjakan")
+    hist = client.get(f"/engagements/{eid}/workpaper/history", headers=H,
+                      params={"kind": "checklist", "ref": required[0]}).json()  # fmt: skip
+    assert [h["data"]["status"] for h in hist] == ["open", "done"]
+    assert hist[0]["data"]["version"] == "sa-2026.1"

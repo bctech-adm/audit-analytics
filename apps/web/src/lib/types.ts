@@ -263,6 +263,7 @@ export interface Engagement {
   performance_materiality: string | number | null;
   screening_params: Partial<ScreeningParams>;
   effective_screening_params?: ScreeningParams;
+  stage: Stage;
   created_at: string;
   updated_at: string;
 }
@@ -467,7 +468,8 @@ export type WpKind =
   | "finding"
   | "signoff"
   | "review_note"
-  | "adjustment";
+  | "adjustment"
+  | "checklist";
 
 export interface WpEntry<T = Record<string, unknown>> {
   id: number;
@@ -772,4 +774,27 @@ export interface Workpaper {
   summary: WorkpaperSummary;
   state_hash: string;
   latest_run_id: string | null;
+}
+
+export type Stage = "acceptance" | "planning" | "risk" | "response" | "reporting" | "archived";
+export type ChecklistStatus = "open" | "done" | "na";
+
+export interface ChecklistItem {
+  code: string;
+  stage: Stage;
+  text: string;
+  sa: string;
+  required: boolean;
+  status: ChecklistStatus;
+  note: string;
+  entry: WpEntry<{ status: ChecklistStatus; note: string; version: string }> | null;
+}
+
+export interface Checklist {
+  version: string;
+  stage: Stage;
+  stages: { code: Stage; label: string }[];
+  gated_stage: Stage;
+  items: ChecklistItem[];
+  open_required: string[];
 }

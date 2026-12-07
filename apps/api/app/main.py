@@ -18,6 +18,7 @@ from app.routes import (
     evidence,
     materiality,
     runs,
+    stages,
     templates,
     uploads,
     workpaper,
@@ -71,6 +72,7 @@ app.include_router(runs.router)
 app.include_router(engagements.router)
 app.include_router(workpaper.router)
 app.include_router(materiality.router)
+app.include_router(stages.router)
 app.include_router(evidence.router)
 app.include_router(account_map.router)
 app.include_router(auth_users.router)

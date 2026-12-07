@@ -132,6 +132,14 @@ class MaterialityData(_Base):
     rationale: str = Field(min_length=1)
 
 
+class ChecklistData(_Base):
+    """C1 stage checklist item state (ref = item code). The server adds the checklist version.
+    Written only via PUT /engagements/{id}/checklist/{code}."""
+
+    status: Literal["open", "done", "na"]
+    note: str = ""
+
+
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
     "je_test": JeTestData,
@@ -141,6 +149,7 @@ MODELS: dict[str, type[_Base]] = {
     "review_note": ReviewNoteData,
     "adjustment": AdjustmentData,
     "materiality": MaterialityData,
+    "checklist": ChecklistData,
 }
 
 
@@ -155,6 +164,8 @@ def validate_data(kind: str, ref: str | None, data: dict) -> dict:
     if kind in ("je_test", "topside") and not (ref or "").strip():
         raise ValueError(f"{kind} needs a ref")
     out = MODELS[kind].model_validate(data).model_dump(mode="json")
+    if kind == "checklist" and out["status"] == "na" and not out["note"].strip():
+        raise ValueError("status N/A butuh alasan (catatan)")
     if kind == "adjustment":
         for ln in out["lines"]:
             ln["account"] = ln["account"].strip()
@@ -231,7 +242,8 @@ def state_hash(cur: dict[str, list[dict]], run_id) -> str:
     items = sorted(
         (k, e["ref"], e["id"])
         for k, es in cur.items()
-        if k not in ("signoff", "review_note")  # notes discuss the paper, they do not change it
+        # notes discuss the paper and checklists track the engagement: neither changes the paper
+        if k not in ("signoff", "review_note", "checklist")
         for e in es
     )
     payload = json.dumps({"run_id": str(run_id) if run_id else None, "entries": items})

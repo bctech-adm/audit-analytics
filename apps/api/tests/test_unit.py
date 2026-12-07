@@ -232,6 +232,10 @@ def test_workpaper_validation_and_result():
         wp.validate_data("finding", None, {"description": "x", "category": "Salah saji", "x": 1})
     with pytest.raises(ValueError):
         wp.validate_data("je_test", "J1", {"attributes": {"A": "yes"}})
+    assert wp.validate_data("checklist", "acc-1", {"status": "done"}) == {
+        "status": "done", "note": ""}  # fmt: skip
+    with pytest.raises(ValueError):  # N/A needs a reason
+        wp.validate_data("checklist", "acc-3", {"status": "na", "note": " "})
 
 
 def _e(i, kind, ref, data):
@@ -266,6 +270,8 @@ def test_workpaper_current_summary_and_hash():
     assert wp.next_ref(entries, "finding") == "11"
     h = wp.state_hash(cur, "run-1")
     assert h == wp.state_hash(wp.current(entries + [_e(6, "signoff", "senior", {})]), "run-1")
+    ck = _e(8, "checklist", "acc-1", {"status": "done", "note": ""})
+    assert h == wp.state_hash(wp.current(entries + [ck]), "run-1")  # C1 does not stale sign-offs
     assert h != wp.state_hash(wp.current(entries + [_e(7, "finding", "2", f)]), "run-1")
     assert h != wp.state_hash(cur, "run-2")
 

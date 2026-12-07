@@ -14,7 +14,7 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 | `raw_rows` | ingested canonical rows `(upload_id, row_index, data jsonb)` | **append-only (trigger)** |
 | `audit_runs` | one audit run: `test_codes`, `params`, resolved `roles`, `status`, verified `dataset_sha256` | status updates only |
 | `audit_findings` | `test_code, severity, summary, row_refs, data` | insert-only |
-| `engagements` | client, `period_start/end`, `balance_date`, `overall_materiality`, `performance_materiality`, `screening_params` (je_risk_screening overrides), `fs_grouping` (`{fs_line_set, fs_map}`, set only by the confirmed account map) | editable, every change logged `engagement.update` with before/after; no delete |
+| `engagements` | client, `period_start/end`, `balance_date`, `overall_materiality`, `performance_materiality`, `screening_params` (je_risk_screening overrides), `fs_grouping` (`{fs_line_set, fs_map}`, set only by the confirmed account map), `stage` (C1: acceptance → planning → risk → response → reporting → archived, set only via `PUT /stage`, logged `engagement.stage`) | editable, every change logged `engagement.update` with before/after; no delete |
 | `wp_entries` | working-paper entries `(engagement_id, kind, ref, data, author)`; latest per (engagement, kind, ref) is current | **insert-only (trigger)**, history = versions |
 | `evidence` | A4 attachments `(engagement_id, target_kind je_test\|topside\|finding\|fs_line, target_ref, filename, file_sha256, file_path, file_size, description, uploaded_by)`; unique per (engagement, target, sha256); never parsed into `raw_rows` | **insert-only (trigger)** |
 | `users` | `email` (lowercase, unique), `name`, `role`, scrypt `password_hash`, `active` | admin edits, logged `user.*`; **no delete (trigger)** |
@@ -36,4 +36,4 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 See `API.md` → "Stored row format".
 
 ## Audit-log actions
-`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `report.export` (sha256 of the generated workbook), `workpaper.memo|je_test|topside|finding|signoff|review_note|adjustment|materiality`, `evidence.attach`, `auth.login|logout`, `engagement.members`, `user.seed|create|update|password`.
+`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `engagement.stage`, `report.export` (sha256 of the generated workbook), `workpaper.memo|je_test|topside|finding|signoff|review_note|adjustment|materiality|checklist`, `evidence.attach`, `auth.login|logout`, `engagement.members`, `user.seed|create|update|password`.
