@@ -427,6 +427,7 @@ export interface Overview {
     contra_accounts?: SummaryFinding<ContraSummary>;
     gl_running_balance?: SummaryFinding<GlBalanceSummary>;
   };
+  risks: { total: number; unanswered: string[] };
 }
 
 export interface JournalHit {
@@ -797,4 +798,58 @@ export interface Checklist {
   gated_stage: Stage;
   items: ChecklistItem[];
   open_required: string[];
+}
+
+export type RiskLevel = "low" | "medium" | "high";
+
+export interface ResponseRef {
+  kind: "test" | "run" | "kkp";
+  ref: string;
+}
+
+export interface ResponseResult {
+  run_id: string;
+  status: string;
+  findings: number;
+  summary: string | null;
+}
+
+export interface RiskInput {
+  fs_line: string;
+  assertion: string;
+  description: string;
+  inherent: RiskLevel;
+  control: RiskLevel;
+  significant: boolean;
+  fraud: boolean;
+  response_refs: ResponseRef[];
+}
+
+export interface RiskRow extends RiskInput {
+  ref: string;
+  entry_id: number;
+  author: string;
+  created_at: string;
+  fs_line_label: string;
+  assertion_label: string;
+  responses: (ResponseRef & { result: ResponseResult | null })[];
+  answered: boolean;
+}
+
+type RiskOption = { code: string; label: string };
+
+export interface RiskRegister {
+  rows: RiskRow[];
+  total: number;
+  significant: number;
+  fraud: number;
+  unanswered: string[];
+  options: {
+    fs_lines: RiskOption[];
+    assertions: RiskOption[];
+    levels: RiskOption[];
+    kkp_refs: RiskOption[];
+    tests: string[];
+    runs: { id: string; status: string; test_codes: string[]; created_at: string }[];
+  };
 }

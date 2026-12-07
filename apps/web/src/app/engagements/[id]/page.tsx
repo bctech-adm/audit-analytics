@@ -223,6 +223,9 @@ export default function EngagementPage() {
           <Link className="btn-hero" href={`/engagements/${eng.id}/tahapan`}>
             Tahapan &amp; checklist
           </Link>
+          <Link className="btn-hero" href={`/engagements/${eng.id}/risiko`}>
+            Register risiko
+          </Link>
           <Link
             className="btn-hero"
             href={`/engagements/${eng.id}/penyesuaian`}
@@ -271,6 +274,14 @@ export default function EngagementPage() {
         </div>
       </section>
       <ErrorBox message={error} />
+      {ov.risks.unanswered.length > 0 && (
+        <Link href={`/engagements/${eng.id}/risiko`} className="card block hover:underline">
+          <StatusLine status="warning">
+            {ov.risks.unanswered.length} risiko belum punya respons:{" "}
+            {ov.risks.unanswered.join(", ")}
+          </StatusLine>
+        </Link>
+      )}
 
       {current && current.id !== run?.id && (
         <div className="card flex flex-wrap items-center gap-3 text-sm">

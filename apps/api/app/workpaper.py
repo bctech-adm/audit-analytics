@@ -10,6 +10,7 @@ import json
 from typing import Literal
 
 from audit_engine.adjustments import check_lines
+from audit_engine.risks import check_risk
 from pydantic import BaseModel, ConfigDict, Field
 
 Tick = Literal["✓", "✗", "N/A"] | None
@@ -140,6 +141,25 @@ class ChecklistData(_Base):
     note: str = ""
 
 
+class ResponseRef(_Base):
+    kind: Literal["test", "run", "kkp"]
+    ref: str = Field(min_length=1)
+
+
+class RiskData(_Base):
+    """C3 risk (ref R-n); fs_line "" = FS-level risk. Written only via the risks route."""
+
+    fs_line: str = ""
+    assertion: str = ""
+    description: str = Field(min_length=1)
+    inherent: Literal["low", "medium", "high"]
+    control: Literal["low", "medium", "high"]
+    significant: bool = False
+    fraud: bool = False
+    response_refs: list[ResponseRef] = []
+    deleted: bool = False
+
+
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
     "je_test": JeTestData,
@@ -150,6 +170,7 @@ MODELS: dict[str, type[_Base]] = {
     "adjustment": AdjustmentData,
     "materiality": MaterialityData,
     "checklist": ChecklistData,
+    "risk": RiskData,
 }
 
 
@@ -166,6 +187,11 @@ def validate_data(kind: str, ref: str | None, data: dict) -> dict:
     out = MODELS[kind].model_validate(data).model_dump(mode="json")
     if kind == "checklist" and out["status"] == "na" and not out["note"].strip():
         raise ValueError("status N/A butuh alasan (catatan)")
+    if kind == "risk":
+        for r in out["response_refs"]:
+            r["ref"] = r["ref"].strip()
+        if not out["deleted"]:
+            check_risk(out)
     if kind == "adjustment":
         for ln in out["lines"]:
             ln["account"] = ln["account"].strip()
@@ -242,8 +268,8 @@ def state_hash(cur: dict[str, list[dict]], run_id) -> str:
     items = sorted(
         (k, e["ref"], e["id"])
         for k, es in cur.items()
-        # notes discuss the paper and checklists track the engagement: neither changes the paper
-        if k not in ("signoff", "review_note", "checklist")
+        # notes discuss the paper; checklists and risks are papers of their own
+        if k not in ("signoff", "review_note", "checklist", "risk")
         for e in es
     )
     payload = json.dumps({"run_id": str(run_id) if run_id else None, "entries": items})

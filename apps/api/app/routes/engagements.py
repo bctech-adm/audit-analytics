@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from app import db
+from app import db, workpaper
 from app.auth import Conn, CurrentTenant, Tenant
 
 router = APIRouter()
@@ -306,10 +306,17 @@ def engagement_overview(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTen
             (latest["id"],),
         ):
             summaries[f["test_code"]] = f
+    risk_entries = conn.execute(
+        "SELECT id, kind, ref, data FROM wp_entries WHERE engagement_id = %s AND kind = 'risk'",
+        (engagement_id,),
+    ).fetchall()
+    risks = workpaper.current(risk_entries)["risk"]
     return {
         "engagement": eng,
         "uploads": uploads,
         "runs": runs,
         "latest_run": latest,
         "summaries": summaries,
-    }
+        "risks": {"total": len(risks),
+                  "unanswered": [e["ref"] for e in risks if not e["data"]["response_refs"]]},
+    }  # fmt: skip

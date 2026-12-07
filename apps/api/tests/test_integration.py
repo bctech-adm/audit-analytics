@@ -1410,3 +1410,63 @@ def test_stage_checklist_gate_and_override(client):
                       params={"kind": "checklist", "ref": required[0]}).json()  # fmt: skip
     assert [h["data"]["status"] for h in hist] == ["open", "done"]
     assert hist[0]["data"]["version"] == "sa-2026.1"
+
+
+def test_risk_register_responses_and_kkp(client, bank_template):
+    from openpyxl import load_workbook
+
+    eid = client.post("/engagements", headers=H, json={
+        "client_name": f"PT C3 {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    }).json()["id"]  # fmt: skip
+    r = client.post("/uploads", headers=H, data={"template_id": bank_template["id"],
+                    "engagement_id": eid},
+                    files={"file": ("m.csv", io.BytesIO(RAW_CSV.encode()), "text/csv")})  # fmt: skip
+    uid = r.json()["id"]
+    r = client.post(f"/uploads/{uid}/mapping", headers=H,
+                    json={"rules": RULES, "confirmed_by": "it@x"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    run_id = client.post(f"/uploads/{uid}/audit", headers=H, json={}).json()["run_id"]
+    sql("UPDATE audit_runs SET status = 'done' WHERE id = %s RETURNING id", (run_id,))
+    sql("INSERT INTO audit_findings (run_id, test_code, severity, summary, data) VALUES"
+        " (%s,'benford','warning','2 digit menyimpang','{\"kind\":\"summary\"}'),"
+        " (%s,'benford','warning','digit 9','{}'), (%s,'gaps','info','gap','{}') RETURNING id",
+        (run_id, run_id, run_id))  # fmt: skip
+
+    def post(**kw):
+        body = {"fs_line": "pendapatan", "assertion": "existence", "description": "Pendapatan fiktif",
+                "inherent": "high", "control": "high", "significant": True, "fraud": True,
+                "response_refs": [], "author": "auditor", **kw}  # fmt: skip
+        return client.post(f"/engagements/{eid}/risks", headers=H, json=body)
+
+    assert post(significant=False).status_code == 400  # fraud => significant
+    assert post(response_refs=[{"kind": "run", "ref": str(uuid.uuid4())}]).status_code == 400
+    assert post(ref="R-9").status_code == 404
+    r = post()
+    assert r.status_code == 201 and r.json()["ref"] == "R-1" and r.json()["unanswered"] == ["R-1"]
+    ov = client.get(f"/engagements/{eid}/overview", headers=H).json()
+    assert ov["risks"] == {"total": 1, "unanswered": ["R-1"]}
+    r = post(fs_line="", assertion="", fraud=False, significant=False, description="Override")
+    assert r.json()["ref"] == "R-2"
+    refs = [{"kind": "test", "ref": "benford"}, {"kind": "run", "ref": run_id},
+            {"kind": "kkp", "ref": "JE-4"}]  # fmt: skip
+    reg = post(ref="R-1", response_refs=refs).json()
+    assert reg["unanswered"] == ["R-2"] and reg["total"] == 2
+    res = [x["result"] for x in reg["rows"][0]["responses"]]
+    assert res[0] == {"run_id": run_id, "status": "done", "findings": 1,
+                      "summary": "2 digit menyimpang"}  # fmt: skip
+    assert res[1]["findings"] == 2 and res[2] is None
+    assert post(ref="R-2", deleted=True).json()["unanswered"] == []
+    assert client.get(f"/engagements/{eid}/overview", headers=H).json()["risks"]["total"] == 1
+
+    r = client.get(f"/engagements/{eid}/risks.xlsx", headers=H)
+    assert r.status_code == 200
+    wb = load_workbook(io.BytesIO(r.content))
+    rows = [[c.value for c in row] for row in wb["RR-1 Risiko-Respons"].iter_rows(min_row=5)]
+    assert [x[8] for x in rows] == ["Uji audit benford", f"Run {run_id}", "JE-4 Uji atribut jurnal"]
+    logs = sql("SELECT result FROM audit_log WHERE action = 'workpaper.risk'"
+               " AND params->>'engagement_id' = %s ORDER BY id", (eid,))  # fmt: skip
+    assert len(logs) == 4 and logs[2]["result"]["before"]["response_refs"] == []
+    exp = sql("SELECT params FROM audit_log WHERE action = 'report.export'"
+              " AND params->>'format' = 'risks.xlsx' AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
+    assert len(exp) == 1 and len(exp[0]["params"]["entry_ids"]) == 1
