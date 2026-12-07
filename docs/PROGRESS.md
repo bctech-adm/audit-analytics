@@ -1,13 +1,21 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/je-testing`, not committed yet) - C4 working-paper index:**
+- Engine `audit_engine/wp_index.py`: pure `build_index(cur, run_tests, evidence, has_tb)` -> 16 refs (JE-0/2/2B/3/3B/4/5/6, C2, LS, AR, AJE, SAD, RR, CL, EV) with status, items, detail, evidence, open notes, prepared/reviewed (JE refs share the KKP Uji Jurnal sign-off; others = last entry author, no reviewer)
+- API `routes/wp_index.py`: `GET /engagements/{id}/index` (read-only, no migration); docs API.md, DECISIONS.md
+- Web: page `/engagements/[id]/indeks` (table, each ref links to its page), dashboard hero link "Indeks kertas kerja"; `lib/wp-index.ts` (+ test)
+- Verified: make lint exit 0; make test exit 0: engine 314, api 30 unit, worker 8, web 51; tsc OK; API integration 36 passed twice on throwaway Postgres 17 (new `test_working_paper_index_counts_match`: index counts == /workpaper summary, /evidence, /risks, /checklist); make build + up, `scripts/smoke.py` OK, live `/index` 200 with JE-4/5/6, notes, RR, EV counts equal to the source endpoints, web `/indeks` 200
+
+- **Next:** C5 lock & archive (then C6 partner dashboard)
+
 **Done (2026-12-08, branch `feat/je-testing`) - C3 risk register -> response:**
 - Engine `audit_engine/risks.py` (fixed assertions/levels/KKP refs, `check_risk()`: FS-line risk needs assertion, fraud => significant, known tests/KKP refs, no duplicates; pure `register()` joins response results, flags `unanswered`); `reports/risk_register.py` KKP `risks.xlsx` (RR-0 summary + entry ids, RR-1 risk -> procedure -> result)
 - DB `0015_risks.sql` (wp kind `risk`); API `routes/risks.py`: `GET /risks` (results: test = latest done run of the engagement with it, run = its status/findings), `POST /risks` (new `R-n` or new version/delete, run refs must belong to the engagement, logs `workpaper.risk` with before), `GET /risks.xlsx` (logged `report.export`); overview gets `risks {total, unanswered}`; risk excluded from sign-off `state_hash`; docs API.md, DATA-MODEL.md, DECISIONS.md
 - Web: page `/engagements/[id]/risiko` (table with responses -> results, form with response picker, delete, KKP download), dashboard hero link + warning card for risks without response; `lib/risks.ts` (+ test)
 - Verified: make lint exit 0; make test exit 0: engine 312, api 30 unit, worker 8, web 49; tsc OK; API integration 35 passed twice on throwaway Postgres 17 (new `test_risk_register_responses_and_kkp`); make build + up, 0015 applied, `scripts/smoke.py` OK, live `/risks` 200 / POST 201 / `risks.xlsx` 200 / overview risks, web `/risiko` + dashboard 200 (one smoke risk "Smoke C3 override" added to the first local engagement; insert-only, delete it via the page if unwanted)
 
-- **Next:** C4 working-paper index
+- **Next:** C4 working-paper index — done above
 
 **Done (2026-12-08, branch `feat/je-testing`) - C1 engagement stages & checklists (batch 5 started):**
 - Engine `audit_engine/checklists.py`: STAGES, fixed SA checklist (23 items, version `sa-2026.1`), pure `open_required()` (gate only at reporting, by required items of earlier stages)

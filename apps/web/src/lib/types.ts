@@ -853,3 +853,30 @@ export interface RiskRegister {
     runs: { id: string; status: string; test_codes: string[]; created_at: string }[];
   };
 }
+
+// C4 working-paper index (GET /engagements/{id}/index)
+export type IndexStatus = "not_started" | "in_progress" | "done";
+
+export interface IndexSign {
+  name: string | null;
+  date: string | null;
+  slot: string | null;
+  stale: boolean;
+}
+
+export interface IndexRow {
+  ref: string;
+  title: string;
+  status: IndexStatus;
+  items: number | null;
+  detail: string;
+  evidence: number;
+  open_notes: number;
+  prepared: IndexSign | null;
+  reviewed: IndexSign | null;
+}
+
+export interface WpIndex {
+  latest_run_id: string | null;
+  rows: IndexRow[];
+}

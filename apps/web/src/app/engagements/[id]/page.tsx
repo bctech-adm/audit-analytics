@@ -220,6 +220,9 @@ export default function EngagementPage() {
           <Link className="btn-hero" href={`/engagements/${eng.id}/tim`}>
             Tim
           </Link>
+          <Link className="btn-hero" href={`/engagements/${eng.id}/indeks`}>
+            Indeks kertas kerja
+          </Link>
           <Link className="btn-hero" href={`/engagements/${eng.id}/tahapan`}>
             Tahapan &amp; checklist
           </Link>

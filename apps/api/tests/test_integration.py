@@ -1470,3 +1470,58 @@ def test_risk_register_responses_and_kkp(client, bank_template):
     exp = sql("SELECT params FROM audit_log WHERE action = 'report.export'"
               " AND params->>'format' = 'risks.xlsx' AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
     assert len(exp) == 1 and len(exp[0]["params"]["entry_ids"]) == 1
+
+
+def test_working_paper_index_counts_match(client):
+    """C4: the index lists every ref and its counts match the underlying endpoints."""
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    eid = client.post("/engagements", headers=H, json={
+        "client_name": f"PT C4 {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    }).json()["id"]  # fmt: skip
+    base = f"/engagements/{eid}"
+    r = client.get(f"{base}/index", headers=H)
+    assert r.status_code == 200, r.text
+    assert {x["status"] for x in r.json()["rows"]} == {"not_started"}
+
+    _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    for desc in ("Selisih kas", "Piutang fiktif"):
+        r = client.post(f"{base}/workpaper", headers=H, json={
+            "kind": "finding", "author": "auditor",
+            "data": {"description": desc, "category": "Salah saji"}})  # fmt: skip
+        assert r.status_code == 201, r.text
+    # review notes need a logged-in user; insert one directly as the owner
+    sql("INSERT INTO wp_entries (tenant_id, engagement_id, kind, ref, data, author)"
+        " SELECT tenant_id, id, 'review_note', '1', %s, 'reviewer' FROM engagements WHERE id = %s"
+        " RETURNING id", ('{"target_ref": "je6", "text": "Lengkapi", "status": "open"}', eid))  # fmt: skip
+    r = client.post(f"{base}/evidence", headers=H,
+                    files={"file": ("k.pdf", io.BytesIO(b"%PDF-1.4 " + uuid.uuid4().bytes))},
+                    data={"target_kind": "finding", "target_ref": "1", "author": "auditor"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    r = client.post(f"{base}/risks", headers=H, json={
+        "fs_line": "", "assertion": "", "description": "Override", "inherent": "high",
+        "control": "high", "significant": True, "fraud": True, "response_refs": [],
+        "author": "auditor"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    items = client.get(f"{base}/checklist", headers=H).json()["items"]
+    r = client.put(f"{base}/checklist/{items[0]['code']}", headers=H,
+                   json={"status": "done", "author": "auditor"})  # fmt: skip
+    assert r.status_code == 200, r.text
+
+    idx = {x["ref"]: x for x in client.get(f"{base}/index", headers=H).json()["rows"]}
+    summary = client.get(f"{base}/workpaper", headers=H).json()["summary"]
+    evidence = client.get(f"{base}/evidence", headers=H).json()["items"]
+    risks = client.get(f"{base}/risks", headers=H).json()
+    checklist = client.get(f"{base}/checklist", headers=H).json()["items"]
+    assert idx["JE-6"]["items"] == summary["findings"] == 2
+    assert idx["JE-6"]["evidence"] == 1 and idx["JE-6"]["open_notes"] == summary["notes_open"] == 1
+    assert idx["JE-4"]["items"] == summary["je_tested"] == 0
+    assert idx["EV"]["items"] == len(evidence) == 1
+    assert idx["RR"]["items"] == risks["total"] == 1 and idx["RR"]["status"] == "in_progress"
+    done = sum(i["status"] in ("done", "na") for i in checklist)
+    assert idx["CL"]["detail"] == f"{done}/{len(checklist)} selesai" and done == 1
+    assert idx["LS"]["status"] == idx["AR"]["status"] == "done"
+    assert idx["JE-2"]["status"] == "not_started"  # no GL run yet
+    assert idx["RR"]["prepared"]["name"] and idx["RR"]["reviewed"] is None

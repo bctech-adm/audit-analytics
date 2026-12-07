@@ -23,6 +23,7 @@ from app.routes import (
     templates,
     uploads,
     workpaper,
+    wp_index,
 )
 
 log = logging.getLogger("audit_api")
@@ -76,5 +77,6 @@ app.include_router(materiality.router)
 app.include_router(stages.router)
 app.include_router(risks.router)
 app.include_router(evidence.router)
+app.include_router(wp_index.router)
 app.include_router(account_map.router)
 app.include_router(auth_users.router)
