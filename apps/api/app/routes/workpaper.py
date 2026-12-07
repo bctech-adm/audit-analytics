@@ -18,6 +18,8 @@ from audit_engine.lead_sheets import lead_sheets
 from audit_engine.mapping.fs_lines import FS_LINE_SET
 from audit_engine.reports.analytical_review import build_analytical_review
 from audit_engine.reports.lead_sheets import build_lead_sheets
+from audit_engine.reports.sad import build_sad
+from audit_engine.sad import summarise
 from audit_engine.tests.tb_fluctuation import analyse
 from fastapi import APIRouter, HTTPException, Response
 from psycopg.types.json import Jsonb
@@ -432,4 +434,80 @@ def get_analytical_review_xlsx(
                 f'attachment; filename="Analytical-Review-{engagement_id}.xlsx"'
             )
         },
+    )
+
+
+def _sad(conn: psycopg.Connection, tenant, engagement_id, trivial_pct: float) -> tuple[dict, dict]:
+    """(engagement, B5 summary of audit differences + provenance): current PAJE + uncorrected
+    JE-6 misstatements vs OM / PM / clearly trivial (OM x trivial_pct %)."""
+    eng = load_engagement(conn, tenant, engagement_id)
+    if not 0 <= trivial_pct <= 100:
+        raise HTTPException(status_code=400, detail="0 <= trivial_pct <= 100")
+    cur = workpaper.current(load_entries(conn, engagement_id))
+    adj, findings = cur["adjustment"], cur["finding"]
+    om, pm = eng["overall_materiality"], eng["performance_materiality"]
+    out = summarise(
+        [{**e["data"], "ref": e["ref"]} for e in adj],
+        [{**e["data"], "ref": e["ref"]} for e in findings],
+        (eng["fs_grouping"] or {}).get("fs_map") or {},
+        {"om": None if om is None else float(om), "pm": None if pm is None else float(pm),
+         "trivial_pct": trivial_pct},
+    )  # fmt: skip
+    tb_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance")
+    up = tb_id and conn.execute("SELECT dataset_sha256 FROM uploads WHERE id = %s", (tb_id,))
+    sha = up.fetchone()["dataset_sha256"] if up else None
+    return eng, {
+        **out,
+        "tb_upload_id": str(tb_id) if tb_id else None,
+        "tb_dataset_sha256": sha,
+        "entry_refs": [e["ref"] for e in adj],
+        "finding_refs": [e["ref"] for e in findings],
+    }
+
+
+@router.get("/engagements/{engagement_id}/sad")
+def get_sad(
+    engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, trivial_pct: float = 5.0
+) -> dict:
+    """B5 summary of audit differences, computed on demand (docs/API.md)."""
+    return _sad(conn, tenant, engagement_id, trivial_pct)[1]
+
+
+@router.get("/engagements/{engagement_id}/sad.xlsx")
+def get_sad_xlsx(
+    engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, trivial_pct: float = 5.0
+) -> Response:
+    """KKP SAD; the TB dataset (if any) is re-verified first and the export is logged."""
+    eng, sad = _sad(conn, tenant, engagement_id, trivial_pct)
+    if sad["tb_upload_id"]:
+        rows = conn.execute(
+            "SELECT data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+            (sad["tb_upload_id"],),
+        ).fetchall()
+        if hash_records([r["data"] for r in rows]) != sad["tb_dataset_sha256"]:
+            raise HTTPException(status_code=409, detail="integrity check failed: dataset changed")
+    xlsx = build_sad(
+        {"client_name": eng["client_name"], "period_start": eng["period_start"],
+         "period_end": eng["period_end"]},
+        sad,
+        {**sad, "generated_at": datetime.now(UTC).isoformat(timespec="seconds")},
+    )  # fmt: skip
+    with conn.transaction():
+        db.log_action(
+            conn,
+            action="report.export",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            upload_id=sad["tb_upload_id"],
+            params={"format": "sad.xlsx", "engagement_id": str(engagement_id),
+                    "params": sad["params"], "entry_refs": sad["entry_refs"],
+                    "finding_refs": sad["finding_refs"]},
+            result={"bytes": len(xlsx), "sha256": hashlib.sha256(xlsx).hexdigest(),
+                    "tb_dataset_sha256": sad["tb_dataset_sha256"], "level": sad["level"],
+                    "accumulated": sad["totals"]["accumulated"]},
+        )  # fmt: skip
+    return Response(
+        xlsx,
+        media_type=XLSX_MEDIA,
+        headers={"Content-Disposition": f'attachment; filename="SAD-{engagement_id}.xlsx"'},
     )

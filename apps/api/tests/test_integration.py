@@ -1040,6 +1040,36 @@ def test_lead_sheets_and_kkp_export(client):
     assert log[-1]["result"]["sha256"] == hashlib.sha256(r.content).hexdigest()
     assert log[-1]["result"]["py_dataset_sha256"] == ar["py_dataset_sha256"]
 
+    # B5 SAD: PAJE + uncorrected JE-6 misstatement vs materiality
+    sad = client.get(f"/engagements/{eid}/sad", headers=H).json()
+    assert sad["items"] == [] and sad["level"] == "no_materiality"
+    r = client.patch(f"/engagements/{eid}", headers=H, json={
+        "overall_materiality": 100000, "performance_materiality": 75000})  # fmt: skip
+    assert r.status_code == 200, r.text
+    for kind, data in [
+        ("adjustment", {"type": "PAJE", "reason": "cut-off", "lines": [
+            {"account": "4101", "debit": 60000}, {"account": "1209", "credit": 60000}]}),
+        ("finding", {"description": "selisih kas", "category": "Salah saji",
+                     "misstatement": 30000}),
+        ("finding", {"description": "kecil", "category": "Salah saji", "misstatement": 2000}),
+    ]:  # fmt: skip
+        r = client.post(f"/engagements/{eid}/workpaper", headers=H,
+                        json={"kind": kind, "author": "auditor", "data": data})  # fmt: skip
+        assert r.status_code == 201, r.text
+    sad = client.get(f"/engagements/{eid}/sad", headers=H).json()
+    assert [(i["ref"], i["trivial"]) for i in sad["items"]] == [
+        ("PAJE-1", False), ("1", False), ("2", True)]  # fmt: skip
+    assert sad["params"]["trivial_threshold"] == 5000
+    assert sad["totals"]["accumulated"] == 90000 and sad["totals"]["profit"] == -60000
+    assert sad["level"] == "above_pm" and sad["finding_refs"] == ["1", "2"]
+    assert client.get(f"/engagements/{eid}/sad?trivial_pct=101", headers=H).status_code == 400
+    r = client.get(f"/engagements/{eid}/sad.xlsx", headers=H)
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'report.export'"
+              " AND params->>'engagement_id' = %s ORDER BY id", (eid,))  # fmt: skip
+    assert log[-1]["params"]["format"] == "sad.xlsx" and log[-1]["result"]["level"] == "above_pm"
+    assert log[-1]["result"]["sha256"] == hashlib.sha256(r.content).hexdigest()
+
 
 def test_engagement_on_prefix_categories_keeps_v1():
     eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,

@@ -1,6 +1,14 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - B5 summary of audit differences (SAD):**
+- Engine `audit_engine/sad.py`: pure `summarise()` (PAJE + uncorrected JE-6 "Salah saji" findings, clearly trivial = OM x trivial_pct %, accumulated vs PM/OM, net per FS line, profit effect) + KKP `audit_engine/reports/sad.py` (SAD-0 summary/conclusion/provenance, SAD-1 items, SAD-2 per FS line)
+- API `GET /engagements/{id}/sad?trivial_pct=` and `/sad.xlsx` (re-hashes TB if present, logs `report.export`); docs API.md, DECISIONS.md
+- Web: page `/engagements/[id]/sad` (trivial % control, conclusion/accumulated/profit/trivial tiles, items + per-FS-line tables, Excel download), hero link
+- Also: ruff-formatted `apps/engine/tests/test_tb_fluctuation.py` (B4 left it unformatted; `make lint` hid it because the Makefile loop only returns the last app's exit code - worth fixing)
+- Verified: make lint exit 0 (engine/api/worker ruff + format clean, eslint, tsc); make test: engine 290, api 30 unit, worker 8, web 47; API integration 30 passed twice on throwaway Postgres 17 (extended `test_lead_sheets_and_kkp_export`); make build + up, `scripts/smoke.py` OK, live `/sad` + `/sad.xlsx` 200, web `/sad` 200
+- **Next:** commit B5; then C2 materiality calculator (stores clearly-trivial %, replaces the query param) per ROADMAP batch 4 (A4 evidence still open)
+
 **Done (2026-12-07, branch `feat/je-testing`, committed) - B4 analytical review:**
 - Engine `audit_engine/tests/tb_fluctuation.py`: pure `analyse()` (audited per confirmed FS line vs PY, flag |change| > max(PM x k, |PY| x pct%), drill-down accounts, current ratio / GPM / DSO / DPO current + PY) + registered test `tb_fluctuation` (dataset `tb_py`, per account without `fs_map`)
 - New template `trial-balance-py` v1 (same fields as TB); without it balance-sheet lines use TB opening, P&L lines have no PY

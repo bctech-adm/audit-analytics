@@ -86,8 +86,13 @@ def test_registered_and_runs_through_engine():
     assert f[0].data["kind"] == "summary" and f[0].data["flagged_count"] == 3
     assert {x.data["code"] for x in f[1:]} == {"piutang_usaha", "pendapatan", "beban_pokok"}
     # no FS map: judged per account
-    res = run_audit(cur, roles, ["tb_fluctuation"], {"tb_fluctuation": {"pm": 500}},
-                    datasets={"tb_py": (py, roles)})
+    res = run_audit(
+        cur,
+        roles,
+        ["tb_fluctuation"],
+        {"tb_fluctuation": {"pm": 500}},
+        datasets={"tb_py": (py, roles)},
+    )
     assert {x.data["account"] for x in res.results[0].findings[1:]} == {"1201", "4101", "5101"}
 
 

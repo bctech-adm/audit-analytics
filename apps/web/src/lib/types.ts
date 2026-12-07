@@ -658,6 +658,50 @@ export interface AnalyticalReview {
   entry_refs: string[];
 }
 
+export type SadLevel = "below_pm" | "above_pm" | "above_om" | "no_materiality";
+
+export interface SadItem {
+  source: "PAJE" | "JE-6";
+  ref: string;
+  description: string;
+  finding_ref: string;
+  amount: number;
+  profit: number | null;
+  by_line: Record<string, number>;
+  trivial: boolean;
+  unmapped_accounts: string[];
+}
+
+export interface Sad {
+  params: {
+    om: number | null;
+    pm: number | null;
+    trivial_pct: number;
+    trivial_threshold: number | null;
+  };
+  items: SadItem[];
+  lines: {
+    code: string;
+    name: string;
+    section: string;
+    net: number;
+    flagged: boolean;
+  }[];
+  unmapped_net: number;
+  totals: {
+    items: number;
+    trivial: number;
+    accumulated: number;
+    profit: number;
+    unallocated: number;
+  };
+  level: SadLevel;
+  tb_upload_id: string | null;
+  tb_dataset_sha256: string | null;
+  entry_refs: string[];
+  finding_refs: string[];
+}
+
 export interface WorkpaperSummary {
   je_tested: number;
   je_tested_value: number;
