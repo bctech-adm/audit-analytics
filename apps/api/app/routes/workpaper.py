@@ -6,19 +6,25 @@ Insert-only versions (table wp_entries); every write is also logged in audit_log
 
 from __future__ import annotations
 
+import hashlib
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Literal
 
 import psycopg
 from audit_engine.adjustments import adjusted_tb
-from fastapi import APIRouter, HTTPException
+from audit_engine.integrity.hashing import hash_records
+from audit_engine.lead_sheets import lead_sheets
+from audit_engine.mapping.fs_lines import FS_LINE_SET
+from audit_engine.reports.lead_sheets import build_lead_sheets
+from fastapi import APIRouter, HTTPException, Response
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from app import db, workpaper
 from app.auth import Conn, CurrentTenant
 from app.routes.engagements import latest_gl_run_id, load_engagement
+from app.routes.templates import XLSX_MEDIA
 from app.routes.uploads import latest_dataset
 
 router = APIRouter()
@@ -63,7 +69,7 @@ def journal_snapshot(conn: psycopg.Connection, run_id, journal_no: str) -> dict:
 
 
 def tb_balances(conn: psycopg.Connection, upload_id) -> list[dict]:
-    """Closing balance per account of an ingested TB (Dr +, Cr -)."""
+    """Opening and closing balance per account of an ingested TB (Dr +, Cr -)."""
     roles = conn.execute(
         "SELECT t.roles_json AS roles FROM uploads u JOIN templates t ON t.id = u.template_id"
         " WHERE u.id = %s",
@@ -71,11 +77,12 @@ def tb_balances(conn: psycopg.Connection, upload_id) -> list[dict]:
     ).fetchone()["roles"]
     return conn.execute(
         "SELECT data->>%(account)s AS account, max(data->>%(name)s) AS name,"
+        " coalesce(sum((data->>%(opening)s)::numeric), 0)::float AS opening,"
         " coalesce(sum((data->>%(closing)s)::numeric), 0)::float AS closing"
         " FROM raw_rows WHERE upload_id = %(upload)s AND data->>%(account)s IS NOT NULL"
         " GROUP BY 1 ORDER BY 1",
         {"account": roles["account"], "name": roles["account_name"],
-         "closing": roles["closing"], "upload": upload_id},
+         "opening": roles["opening"], "closing": roles["closing"], "upload": upload_id},
     ).fetchall()  # fmt: skip
 
 
@@ -248,3 +255,72 @@ def get_adjusted_tb(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant)
             if e["data"].get("tb_upload_id") != (str(tb_id) if tb_id else None)
         ],
     }
+
+
+def _lead_sheets(conn: psycopg.Connection, tenant, engagement_id) -> tuple[dict, dict]:
+    """(engagement, lead sheets + provenance) from the latest TB, current AJE/RJE/PAJE and the
+    confirmed FS lines."""
+    eng = load_engagement(conn, tenant, engagement_id)
+    tb_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance")
+    if not tb_id:
+        raise HTTPException(status_code=409, detail="belum ada TB yang diunggah")
+    adj = workpaper.current(load_entries(conn, engagement_id))["adjustment"]
+    grouping = eng["fs_grouping"] or {}
+    sheets = lead_sheets(
+        tb_balances(conn, tb_id),
+        [{**e["data"], "ref": e["ref"]} for e in adj],
+        grouping.get("fs_map") or {},
+    )
+    sha = conn.execute("SELECT dataset_sha256 FROM uploads WHERE id = %s", (tb_id,)).fetchone()
+    return eng, {
+        **sheets,
+        "tb_upload_id": str(tb_id),
+        "tb_dataset_sha256": sha["dataset_sha256"],
+        "fs_line_set": grouping.get("fs_line_set") or FS_LINE_SET,
+        "entry_refs": [e["ref"] for e in adj],
+        "entries_on_other_tb": [
+            e["ref"] for e in adj if e["data"].get("tb_upload_id") != str(tb_id)
+        ],
+    }
+
+
+@router.get("/engagements/{engagement_id}/lead-sheets")
+def get_lead_sheets(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
+    """Lead sheet per confirmed FS line, computed on demand (docs/API.md)."""
+    return _lead_sheets(conn, tenant, engagement_id)[1]
+
+
+@router.get("/engagements/{engagement_id}/lead-sheets.xlsx")
+def get_lead_sheets_xlsx(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Response:
+    """KKP lead sheets; the TB dataset is re-verified first and the export is logged."""
+    eng, ls = _lead_sheets(conn, tenant, engagement_id)
+    rows = conn.execute(
+        "SELECT data FROM raw_rows WHERE upload_id = %s ORDER BY row_index", (ls["tb_upload_id"],)
+    ).fetchall()
+    if hash_records([r["data"] for r in rows]) != ls["tb_dataset_sha256"]:
+        raise HTTPException(status_code=409, detail="integrity check failed: dataset changed")
+    xlsx = build_lead_sheets(
+        {"client_name": eng["client_name"], "period_start": eng["period_start"],
+         "period_end": eng["period_end"]},
+        ls,
+        {**ls, "generated_at": datetime.now(UTC).isoformat(timespec="seconds")},
+    )  # fmt: skip
+    with conn.transaction():
+        db.log_action(
+            conn,
+            action="report.export",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            upload_id=ls["tb_upload_id"],
+            params={"format": "lead_sheets.xlsx", "engagement_id": str(engagement_id),
+                    "fs_line_set": ls["fs_line_set"], "entry_refs": ls["entry_refs"]},
+            result={"bytes": len(xlsx), "sha256": hashlib.sha256(xlsx).hexdigest(),
+                    "tb_dataset_sha256": ls["tb_dataset_sha256"]},
+        )  # fmt: skip
+    return Response(
+        xlsx,
+        media_type=XLSX_MEDIA,
+        headers={
+            "Content-Disposition": f'attachment; filename="Lead-Schedule-{engagement_id}.xlsx"'
+        },
+    )

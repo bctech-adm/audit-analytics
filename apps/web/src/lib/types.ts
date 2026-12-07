@@ -568,6 +568,25 @@ export interface AdjustedTb {
   entries_on_other_tb: string[];
 }
 
+export type LeadSheetAmounts = Record<"py" | "unadjusted" | "aje" | "rje" | "audited" | "paje", number>;
+
+export interface LeadSheetRow extends LeadSheetAmounts {
+  account: string;
+  name: string | null;
+  refs: string[];
+}
+
+export interface LeadSheets {
+  lines: { code: string; name: string; section: string; accounts: LeadSheetRow[]; totals: LeadSheetAmounts }[];
+  unmapped: LeadSheetRow[];
+  totals: LeadSheetAmounts;
+  tb_upload_id: string;
+  tb_dataset_sha256: string;
+  fs_line_set: string;
+  entry_refs: string[];
+  entries_on_other_tb: string[];
+}
+
 export interface WorkpaperSummary {
   je_tested: number;
   je_tested_value: number;

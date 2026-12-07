@@ -6,6 +6,7 @@ works on fresh uploads / unique codes and never assumes an empty DB.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import uuid
@@ -968,6 +969,50 @@ def test_adjustments_and_adjusted_tb(client):
     assert {"account": "1209", "debit": 0.0, "credit": 100000.0} in log[0]["result"]["data"][
         "lines"
     ]
+
+
+def test_lead_sheets_and_kkp_export(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={
+        "client_name": f"PT LS {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    })  # fmt: skip
+    eid = r.json()["id"]
+    assert client.get(f"/engagements/{eid}/lead-sheets", headers=H).status_code == 409
+    _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    ls = client.get(f"/engagements/{eid}/lead-sheets", headers=H).json()
+    assert ls["lines"] == [] and ls["unmapped"]  # nothing confirmed yet: all accounts kept
+    m = client.get(f"/engagements/{eid}/account-map", headers=H).json()
+    acc = {a["account"]: a for a in m["accounts"]}
+    amap = {a: x["suggestion"]["category"] for a, x in acc.items() if x["suggestion"]["category"]}
+    fs_map = {a: x["fs_suggestion"]["fs_line"] for a, x in acc.items()
+              if x["fs_suggestion"]["fs_line"]}  # fmt: skip
+    r = client.put(f"/engagements/{eid}/account-map", headers=H, json={
+        "account_map": amap, "fs_map": fs_map, "confirmed_by": "auditor"})  # fmt: skip
+    assert r.status_code == 200, r.text
+    r = client.post(f"/engagements/{eid}/workpaper", headers=H, json={
+        "kind": "adjustment", "author": "auditor", "data": {"type": "AJE", "reason": "x",
+        "lines": [{"account": "4101", "debit": 100000}, {"account": "1209", "credit": 100000}]}})  # fmt: skip
+    assert r.status_code == 201, r.text
+
+    ls = client.get(f"/engagements/{eid}/lead-sheets", headers=H).json()
+    rows = {a["account"]: (ln["code"], a) for ln in ls["lines"] for a in ln["accounts"]}
+    assert rows["1101"][0] == "kas_setara_kas"
+    assert rows["4101"][1]["refs"] == ["AJE-1"] and rows["4101"][1]["aje"] == 100000
+    assert all(k in rows["1101"][1] for k in ("py", "unadjusted", "audited", "paje"))
+    assert ls["entry_refs"] == ["AJE-1"] and ls["tb_dataset_sha256"]
+    tb = client.get(f"/engagements/{eid}/adjusted-tb", headers=H).json()
+    assert ls["totals"]["audited"] == tb["totals"]["adjusted"]
+
+    r = client.get(f"/engagements/{eid}/lead-sheets.xlsx", headers=H)
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'report.export'"
+              " AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
+    assert log[-1]["params"]["format"] == "lead_sheets.xlsx"
+    assert log[-1]["result"]["sha256"] == hashlib.sha256(r.content).hexdigest()
+    assert log[-1]["result"]["tb_dataset_sha256"] == ls["tb_dataset_sha256"]
 
 
 def test_engagement_on_prefix_categories_keeps_v1():

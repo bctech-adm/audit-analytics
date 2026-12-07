@@ -1,6 +1,13 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, committed) - B3 lead schedule per FS line:**
+- Engine `audit_engine/lead_sheets.py` (pure): accounts grouped by confirmed `fs_map` in `sak-1` order, PY (TB opening) / unadjusted / AJE / RJE / audited / PAJE, adjustment `refs` per account, `unmapped` kept; `reports/lead_sheets.py` xlsx (LS-0 summary + provenance, LS-n per line, Belum dipetakan)
+- API: `tb_balances` now also returns opening; `GET /engagements/{id}/lead-sheets` and `/lead-sheets.xlsx` (TB re-hash, `report.export` with sha256)
+- Web: page `/engagements/[id]/lead-sheet` (expandable lines -> accounts + AJE/RJE refs, unmapped warning, Excel download), link on the engagement hero
+- Verified: make lint clean; make test: engine 279, api 30 unit, worker 8, web 47; tsc OK; API integration 30 passed twice on throwaway Postgres 17 (new `test_lead_sheets_and_kkp_export`); make build + up, `scripts/smoke.py` OK, web `/lead-sheet` 200, live `/lead-sheets(.xlsx)` OK
+- **Next:** B4 analytical review (docs/ROADMAP.md) on top of the lead schedule; a PY TB upload to replace opening-as-PY is optional later
+
 **Done (2026-12-07, branch `feat/je-testing`, committed) - B2 adjusting entries + adjusted TB:**
 - Engine `audit_engine/adjustments.py` (pure): `check_lines()` (>= 2 lines, one positive side, debit = credit, in cents), `adjusted_tb(tb, entries)` = TB closing + AJE + RJE; PAJE listed, not posted
 - API: `wp_entries kind=adjustment` (migration 0011 widens the kind check), refs per type `AJE-n/RJE-n/PAJE-n`, type fixed per ref, accounts must be in the latest TB, `finding_ref` must exist, server pins `tb_upload_id`; delete = new version `deleted`; summary `adjustments` counts; `GET /engagements/{id}/adjusted-tb` (TB sha256, totals, `entries_on_other_tb`)

@@ -196,6 +196,9 @@ export default function EngagementPage() {
           <Link className="btn-hero" href={`/engagements/${eng.id}/penyesuaian`}>
             Penyesuaian &amp; TB disesuaikan
           </Link>
+          <Link className="btn-hero" href={`/engagements/${eng.id}/lead-sheet`}>
+            Lead schedule
+          </Link>
           {run && (
             <Link className="btn-hero" href={`/engagements/${eng.id}/kertas-kerja`}>
               Kertas kerja (JE-4/5/6)
