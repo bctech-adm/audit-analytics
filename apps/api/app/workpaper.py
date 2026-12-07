@@ -121,6 +121,17 @@ class AdjustmentData(_Base):
     deleted: bool = False
 
 
+class MaterialityData(_Base):
+    """C2 input; the server adds the TB benchmarks, OM/PM/trivial and the TB hash.
+    Written only via PUT /engagements/{id}/materiality (ref "c2")."""
+
+    benchmark: Literal["revenue", "total_assets", "profit_before_tax", "equity"]
+    pct: float
+    pm_pct: float
+    trivial_pct: float
+    rationale: str = Field(min_length=1)
+
+
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
     "je_test": JeTestData,
@@ -129,6 +140,7 @@ MODELS: dict[str, type[_Base]] = {
     "signoff": SignoffData,
     "review_note": ReviewNoteData,
     "adjustment": AdjustmentData,
+    "materiality": MaterialityData,
 }
 
 

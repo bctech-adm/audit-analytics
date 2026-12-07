@@ -33,6 +33,8 @@ from app.routes.uploads import latest_dataset
 
 router = APIRouter()
 
+DEFAULT_TRIVIAL_PCT = 5.0  # SAD clearly-trivial % until a C2 materiality calculation is saved
+
 SNAPSHOT_KEYS = ("posting_date", "debit_accounts", "credit_accounts", "criteria", "criteria_count",
                  "created_by", "approved_by", "description")  # fmt: skip
 
@@ -437,14 +439,15 @@ def get_analytical_review_xlsx(
     )
 
 
-def _sad(conn: psycopg.Connection, tenant, engagement_id, trivial_pct: float) -> tuple[dict, dict]:
+def _sad(conn: psycopg.Connection, tenant, engagement_id) -> tuple[dict, dict]:
     """(engagement, B5 summary of audit differences + provenance): current PAJE + uncorrected
-    JE-6 misstatements vs OM / PM / clearly trivial (OM x trivial_pct %)."""
+    JE-6 misstatements vs OM / PM / clearly trivial (OM x trivial % of the C2 calculation,
+    DEFAULT_TRIVIAL_PCT until one is saved)."""
     eng = load_engagement(conn, tenant, engagement_id)
-    if not 0 <= trivial_pct <= 100:
-        raise HTTPException(status_code=400, detail="0 <= trivial_pct <= 100")
     cur = workpaper.current(load_entries(conn, engagement_id))
     adj, findings = cur["adjustment"], cur["finding"]
+    mat = next(iter(cur["materiality"]), None)
+    trivial_pct = mat["data"]["trivial_pct"] if mat else DEFAULT_TRIVIAL_PCT
     om, pm = eng["overall_materiality"], eng["performance_materiality"]
     out = summarise(
         [{**e["data"], "ref": e["ref"]} for e in adj],
@@ -458,6 +461,8 @@ def _sad(conn: psycopg.Connection, tenant, engagement_id, trivial_pct: float) ->
     sha = up.fetchone()["dataset_sha256"] if up else None
     return eng, {
         **out,
+        "trivial_pct_source": "materiality" if mat else "default",
+        "materiality_entry_id": mat["id"] if mat else None,
         "tb_upload_id": str(tb_id) if tb_id else None,
         "tb_dataset_sha256": sha,
         "entry_refs": [e["ref"] for e in adj],
@@ -466,19 +471,15 @@ def _sad(conn: psycopg.Connection, tenant, engagement_id, trivial_pct: float) ->
 
 
 @router.get("/engagements/{engagement_id}/sad")
-def get_sad(
-    engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, trivial_pct: float = 5.0
-) -> dict:
+def get_sad(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
     """B5 summary of audit differences, computed on demand (docs/API.md)."""
-    return _sad(conn, tenant, engagement_id, trivial_pct)[1]
+    return _sad(conn, tenant, engagement_id)[1]
 
 
 @router.get("/engagements/{engagement_id}/sad.xlsx")
-def get_sad_xlsx(
-    engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, trivial_pct: float = 5.0
-) -> Response:
+def get_sad_xlsx(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Response:
     """KKP SAD; the TB dataset (if any) is re-verified first and the export is logged."""
-    eng, sad = _sad(conn, tenant, engagement_id, trivial_pct)
+    eng, sad = _sad(conn, tenant, engagement_id)
     if sad["tb_upload_id"]:
         rows = conn.execute(
             "SELECT data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
@@ -501,7 +502,8 @@ def get_sad_xlsx(
             upload_id=sad["tb_upload_id"],
             params={"format": "sad.xlsx", "engagement_id": str(engagement_id),
                     "params": sad["params"], "entry_refs": sad["entry_refs"],
-                    "finding_refs": sad["finding_refs"]},
+                    "finding_refs": sad["finding_refs"],
+                    "materiality_entry_id": sad["materiality_entry_id"]},
             result={"bytes": len(xlsx), "sha256": hashlib.sha256(xlsx).hexdigest(),
                     "tb_dataset_sha256": sad["tb_dataset_sha256"], "level": sad["level"],
                     "accumulated": sad["totals"]["accumulated"]},

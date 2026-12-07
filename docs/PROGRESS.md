@@ -1,6 +1,13 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/je-testing`) - C2 materiality calculator:**
+- Engine `audit_engine/materiality.py`: pure `benchmarks()` (TB closing via confirmed FS map: revenue, total assets, PBT, equity) + `calculate()` (OM/PM/trivial, typical-range flags)
+- DB `0012_materiality.sql` (wp kind `materiality`); API `GET/PUT /engagements/{id}/materiality` (PUT re-hashes TB, stores entry ref c2, sets OM/PM, logs `workpaper.materiality` before/after); SAD now uses the stored trivial % (query param removed); docs API.md, DECISIONS.md
+- Web: page `/engagements/[id]/materialitas` (benchmark table, %, rationale, preview, save), hero link; SAD page shows trivial % source + link instead of the % control
+- Verified: make lint exit 0; make test: engine 298, api 30 unit, worker 8, web 47; API integration 30 passed twice on throwaway Postgres 17 (extended `test_lead_sheets_and_kkp_export`); make build + up, 0012 applied, `scripts/smoke.py` OK, live `/materiality` + `/sad` 200, web `/materialitas` 200
+- **Next:** A4 evidence (last open item of ROADMAP batch 4), then batch 5 (C1 stages & checklists)
+
 **Done (2026-12-07, branch `feat/je-testing`, committed) - B5 summary of audit differences (SAD):**
 - Engine `audit_engine/sad.py`: pure `summarise()` (PAJE + uncorrected JE-6 "Salah saji" findings, clearly trivial = OM x trivial_pct %, accumulated vs PM/OM, net per FS line, profit effect) + KKP `audit_engine/reports/sad.py` (SAD-0 summary/conclusion/provenance, SAD-1 items, SAD-2 per FS line)
 - API `GET /engagements/{id}/sad?trivial_pct=` and `/sad.xlsx` (re-hashes TB if present, logs `report.export`); docs API.md, DECISIONS.md

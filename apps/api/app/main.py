@@ -11,7 +11,16 @@ import psycopg
 from fastapi import FastAPI
 
 from app import db
-from app.routes import account_map, auth_users, engagements, runs, templates, uploads, workpaper
+from app.routes import (
+    account_map,
+    auth_users,
+    engagements,
+    materiality,
+    runs,
+    templates,
+    uploads,
+    workpaper,
+)
 
 log = logging.getLogger("audit_api")
 
@@ -60,5 +69,6 @@ app.include_router(uploads.router)
 app.include_router(runs.router)
 app.include_router(engagements.router)
 app.include_router(workpaper.router)
+app.include_router(materiality.router)
 app.include_router(account_map.router)
 app.include_router(auth_users.router)

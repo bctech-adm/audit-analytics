@@ -24,18 +24,16 @@ const LEVEL: Record<
 export default function SadPage() {
   const { id } = useParams<{ id: string }>();
   const [sad, setSad] = useState<Sad | null>(null);
-  const [pct, setPct] = useState("5");
-  const [applied, setApplied] = useState("5");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<Sad>(`/engagements/${id}/sad?trivial_pct=${applied}`)
+    api<Sad>(`/engagements/${id}/sad`)
       .then((r) => {
         setSad(r);
         setError(null);
       })
       .catch((e) => setError(errorText(e)));
-  }, [id, applied]);
+  }, [id]);
 
   if (!sad)
     return (
@@ -85,39 +83,25 @@ export default function SadPage() {
         </StatusLine>
       )}
 
-      <form
-        className="card flex flex-wrap items-end gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setApplied(pct);
-        }}
-      >
-        <label className="text-sm">
-          Batas jelas tidak material (% OM)
-          <input
-            className="input block w-24"
-            type="number"
-            min="0"
-            max="100"
-            step="0.5"
-            value={pct}
-            onChange={(e) => setPct(e.target.value)}
-          />
-        </label>
-        <button className="btn" type="submit">
-          Terapkan
-        </button>
+      <div className="card flex flex-wrap items-center gap-3">
         <span className="muted text-sm">
-          OM: {formatRp(p.om)} · PM: {formatRp(p.pm)} · batas:{" "}
+          OM: {formatRp(p.om)} · PM: {formatRp(p.pm)} · batas ({p.trivial_pct}% OM
+          {sad.trivial_pct_source === "default" ? ", bawaan" : ""}):{" "}
           {formatRp(p.trivial_threshold)}
         </span>
+        <Link
+          href={`/engagements/${id}/materialitas`}
+          className="text-sm underline"
+        >
+          Ubah di kalkulator materialitas
+        </Link>
         <a
           className="btn-outline ml-auto"
-          href={`/api/engagements/${id}/sad.xlsx?trivial_pct=${applied}`}
+          href={`/api/engagements/${id}/sad.xlsx`}
         >
           Unduh KKP SAD (Excel)
         </a>
-      </form>
+      </div>
 
       <div className="grid gap-3 md:grid-cols-4">
         <StatTile

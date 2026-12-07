@@ -979,6 +979,11 @@ def test_lead_sheets_and_kkp_export(client):
     })  # fmt: skip
     eid = r.json()["id"]
     assert client.get(f"/engagements/{eid}/lead-sheets", headers=H).status_code == 409
+    assert client.get(f"/engagements/{eid}/materiality", headers=H).json()["tb"] is None
+    r = client.put(f"/engagements/{eid}/materiality", headers=H, json={
+        "benchmark": "revenue", "pct": 1, "pm_pct": 75, "trivial_pct": 5, "rationale": "x",
+        "author": "a"})  # fmt: skip
+    assert r.status_code == 409
     _ingest_with_suggestions(
         client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
     )
@@ -1062,13 +1067,46 @@ def test_lead_sheets_and_kkp_export(client):
     assert sad["params"]["trivial_threshold"] == 5000
     assert sad["totals"]["accumulated"] == 90000 and sad["totals"]["profit"] == -60000
     assert sad["level"] == "above_pm" and sad["finding_refs"] == ["1", "2"]
-    assert client.get(f"/engagements/{eid}/sad?trivial_pct=101", headers=H).status_code == 400
+    assert sad["params"]["trivial_pct"] == 5 and sad["trivial_pct_source"] == "default"
     r = client.get(f"/engagements/{eid}/sad.xlsx", headers=H)
     assert r.status_code == 200 and r.content[:2] == b"PK"
     log = sql("SELECT params, result FROM audit_log WHERE action = 'report.export'"
               " AND params->>'engagement_id' = %s ORDER BY id", (eid,))  # fmt: skip
     assert log[-1]["params"]["format"] == "sad.xlsx" and log[-1]["result"]["level"] == "above_pm"
     assert log[-1]["result"]["sha256"] == hashlib.sha256(r.content).hexdigest()
+
+    # C2 materiality: benchmarks recomputed from the TB via the confirmed FS map
+    m = client.get(f"/engagements/{eid}/materiality", headers=H).json()
+    assert m["current"] is None and m["in_sync"] is None and m["tb"]["fs_map_confirmed"]
+    revenue = -sum(round(x["unadjusted"] * 100) for x in tb["rows"]
+                   if fs_map.get(x["account"]) == "pendapatan") / 100  # fmt: skip
+    assert revenue > 0 and m["tb"]["values"]["revenue"] == revenue
+    body = {"benchmark": "revenue", "pct": 1, "pm_pct": 75, "trivial_pct": 3,
+            "rationale": "Entitas berorientasi laba, pendapatan stabil", "author": "partner"}  # fmt: skip
+    url = f"/engagements/{eid}/materiality"
+    assert client.put(url, headers=H, json={**body, "pct": 0}).status_code == 400
+    assert client.put(url, headers=H, json={**body, "rationale": ""}).status_code == 422
+    r = client.put(url, headers=H, json=body)
+    assert r.status_code == 200, r.text
+    cur = r.json()["current"]["data"]
+    om = round(revenue * 100 * 1 / 100) / 100
+    assert (cur["om"], cur["pm"]) == (om, round(om * 100 * 0.75) / 100)
+    assert cur["tb_dataset_sha256"] == tb["tb_dataset_sha256"] and r.json()["in_sync"]
+    eng = client.get(f"/engagements/{eid}", headers=H).json()
+    assert (float(eng["overall_materiality"]), float(eng["performance_materiality"])) == (
+        cur["om"], cur["pm"])  # fmt: skip
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'workpaper.materiality'"
+              " AND params->>'engagement_id' = %s", (eid,))  # fmt: skip
+    assert len(log) == 1 and log[0]["result"]["before"] == {"om": 100000.0, "pm": 75000.0}
+    assert log[0]["result"]["after"] == {"om": cur["om"], "pm": cur["pm"]}
+    sad = client.get(f"/engagements/{eid}/sad", headers=H).json()
+    assert sad["trivial_pct_source"] == "materiality" and sad["params"]["trivial_pct"] == 3
+    r = client.patch(f"/engagements/{eid}", headers=H, json={"overall_materiality": 1})
+    assert client.get(url, headers=H).json()["in_sync"] is False
+    # the generic working-paper endpoint cannot write a materiality entry
+    r = client.post(f"/engagements/{eid}/workpaper", headers=H,
+                    json={"kind": "materiality", "author": "x", "data": body})  # fmt: skip
+    assert r.status_code == 422
 
 
 def test_engagement_on_prefix_categories_keeps_v1():

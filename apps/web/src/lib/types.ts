@@ -696,10 +696,52 @@ export interface Sad {
     unallocated: number;
   };
   level: SadLevel;
+  trivial_pct_source: "materiality" | "default";
+  materiality_entry_id: number | null;
   tb_upload_id: string | null;
   tb_dataset_sha256: string | null;
   entry_refs: string[];
   finding_refs: string[];
+}
+
+export type Benchmark = "revenue" | "total_assets" | "profit_before_tax" | "equity";
+
+export interface MaterialityData {
+  benchmark: Benchmark;
+  pct: number;
+  pm_pct: number;
+  trivial_pct: number;
+  rationale: string;
+  basis: number;
+  om: number;
+  pm: number;
+  trivial: number;
+  outside_typical: ("pct" | "pm_pct" | "trivial_pct")[];
+  benchmarks: Record<Benchmark, number>;
+  unmapped_accounts: string[];
+  tb_upload_id: string;
+  tb_dataset_sha256: string;
+}
+
+export interface Materiality {
+  tb: {
+    values: Record<Benchmark, number>;
+    unmapped_accounts: string[];
+    fs_map_confirmed: boolean;
+    tb_upload_id: string;
+    tb_dataset_sha256: string;
+  } | null;
+  benchmarks: { code: Benchmark; name: string; typical: [number, number] }[];
+  pm_range: [number, number];
+  trivial_range: [number, number];
+  engagement: { om: number | null; pm: number | null };
+  current: {
+    id: number;
+    data: MaterialityData;
+    author: string | null;
+    created_at: string;
+  } | null;
+  in_sync: boolean | null;
 }
 
 export interface WorkpaperSummary {
