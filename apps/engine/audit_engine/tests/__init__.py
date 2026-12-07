@@ -20,6 +20,7 @@ from audit_engine.tests import (
     sampling_random,
     stratification,
     summarization,
+    tb_fluctuation,
     tb_rollforward,
 )
 
@@ -40,5 +41,6 @@ __all__ = [
     "sampling_random",
     "stratification",
     "summarization",
+    "tb_fluctuation",
     "tb_rollforward",
 ]

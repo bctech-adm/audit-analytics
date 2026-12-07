@@ -1,6 +1,14 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, committed) - B4 analytical review:**
+- Engine `audit_engine/tests/tb_fluctuation.py`: pure `analyse()` (audited per confirmed FS line vs PY, flag |change| > max(PM x k, |PY| x pct%), drill-down accounts, current ratio / GPM / DSO / DPO current + PY) + registered test `tb_fluctuation` (dataset `tb_py`, per account without `fs_map`)
+- New template `trial-balance-py` v1 (same fields as TB); without it balance-sheet lines use TB opening, P&L lines have no PY
+- API `GET /engagements/{id}/analytical-review?k=&pct=` (TB + PY dataset sha256, entry refs); docs API.md + AUDIT-TESTS.md
+- Web: page `/engagements/[id]/analitis` (k/% controls, flagged count + ratio tiles, expandable lines), hero link, PY TB upload slot on the engagement page
+- Verified: make lint clean; make test: engine 284, api 30 unit, worker 8, web 47; tsc OK; API integration 30 passed twice on throwaway Postgres 17 (extended `test_lead_sheets_and_kkp_export`); make build + up, `scripts/smoke.py` OK, live `/analytical-review` OK, web `/analitis` 200
+- **Next:** B5 summary of audit differences (SAD). No KKP/xlsx export for B4 yet; budget comparison deferred
+
 **Done (2026-12-07, branch `feat/je-testing`, committed) - B3 lead schedule per FS line:**
 - Engine `audit_engine/lead_sheets.py` (pure): accounts grouped by confirmed `fs_map` in `sak-1` order, PY (TB opening) / unadjusted / AJE / RJE / audited / PAJE, adjustment `refs` per account, `unmapped` kept; `reports/lead_sheets.py` xlsx (LS-0 summary + provenance, LS-n per line, Belum dipetakan)
 - API: `tb_balances` now also returns opening; `GET /engagements/{id}/lead-sheets` and `/lead-sheets.xlsx` (TB re-hash, `report.export` with sha256)

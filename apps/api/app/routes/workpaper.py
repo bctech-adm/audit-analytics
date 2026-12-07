@@ -17,6 +17,7 @@ from audit_engine.integrity.hashing import hash_records
 from audit_engine.lead_sheets import lead_sheets
 from audit_engine.mapping.fs_lines import FS_LINE_SET
 from audit_engine.reports.lead_sheets import build_lead_sheets
+from audit_engine.tests.tb_fluctuation import analyse
 from fastapi import APIRouter, HTTPException, Response
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
@@ -324,3 +325,52 @@ def get_lead_sheets_xlsx(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTe
             "Content-Disposition": f'attachment; filename="Lead-Schedule-{engagement_id}.xlsx"'
         },
     )
+
+
+@router.get("/engagements/{engagement_id}/analytical-review")
+def get_analytical_review(
+    engagement_id: uuid.UUID,
+    conn: Conn,
+    tenant: CurrentTenant,
+    k: float = 1.0,
+    pct: float = 10.0,
+) -> dict:
+    """B4: audited balance (TB + AJE + RJE) per confirmed FS line vs prior year, flagged above
+    max(PM x k, |PY| x pct %), plus key ratios. Computed on demand (docs/API.md)."""
+    eng = load_engagement(conn, tenant, engagement_id)
+    tb_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance")
+    if not tb_id:
+        raise HTTPException(status_code=409, detail="belum ada TB yang diunggah")
+    if k < 0 or not 0 <= pct <= 1000:
+        raise HTTPException(status_code=400, detail="k >= 0 dan 0 <= pct <= 1000")
+    tb = tb_balances(conn, tb_id)
+    adj = workpaper.current(load_entries(conn, engagement_id))["adjustment"]
+    opening = {r["account"]: r["opening"] for r in tb}
+    current = [
+        {"account": r["account"], "name": r["name"], "current": r["adjusted"],
+         "opening": opening.get(r["account"], 0.0)}
+        for r in adjusted_tb(tb, [{**e["data"], "ref": e["ref"]} for e in adj])
+    ]  # fmt: skip
+    py_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance-py")
+    pm = eng["performance_materiality"]
+    days = (eng["period_end"] - eng["period_start"]).days + 1
+    out = analyse(
+        current,
+        tb_balances(conn, py_id) if py_id else None,
+        (eng["fs_grouping"] or {}).get("fs_map") or {},
+        {"pm": float(pm) if pm is not None else None, "k": k, "pct": pct, "days": days},
+    )
+
+    def sha(upload_id):
+        return conn.execute(
+            "SELECT dataset_sha256 FROM uploads WHERE id = %s", (upload_id,)
+        ).fetchone()["dataset_sha256"]
+
+    return {
+        **out,
+        "tb_upload_id": str(tb_id),
+        "tb_dataset_sha256": sha(tb_id),
+        "py_upload_id": str(py_id) if py_id else None,
+        "py_dataset_sha256": sha(py_id) if py_id else None,
+        "entry_refs": [e["ref"] for e in adj],
+    }

@@ -1014,6 +1014,24 @@ def test_lead_sheets_and_kkp_export(client):
     assert log[-1]["result"]["sha256"] == hashlib.sha256(r.content).hexdigest()
     assert log[-1]["result"]["tb_dataset_sha256"] == ls["tb_dataset_sha256"]
 
+    # B4 analytical review: without a PY TB, P&L lines have no PY
+    ar = client.get(f"/engagements/{eid}/analytical-review", headers=H).json()
+    lines = {ln["code"]: ln for ln in ar["lines"]}
+    assert ar["py_upload_id"] is None and lines["pendapatan"]["py"] is None
+    assert lines["kas_setara_kas"]["py_source"] == "opening"
+    assert {r["code"] for r in ar["ratios"]} == {"current_ratio", "gpm_pct", "dso_days", "dpo_days"}
+    # PY TB = the same file: only the AJE moves revenue
+    _ingest_with_suggestions(
+        client, tpls["trial-balance-py"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    ar = client.get(f"/engagements/{eid}/analytical-review?pct=0", headers=H).json()
+    lines = {ln["code"]: ln for ln in ar["lines"]}
+    assert ar["py_dataset_sha256"] and ar["params"]["py_source"] == "tb_py"
+    assert lines["pendapatan"]["change"] == 100000 and lines["pendapatan"]["flagged"]
+    assert lines["kas_setara_kas"]["change"] == 0 and not lines["kas_setara_kas"]["flagged"]
+    assert ar["flagged_count"] == 2  # revenue and the credited receivable line
+    assert client.get(f"/engagements/{eid}/analytical-review?k=-1", headers=H).status_code == 400
+
 
 def test_engagement_on_prefix_categories_keeps_v1():
     eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,

@@ -44,12 +44,16 @@ import type {
   Workpaper,
 } from "@/lib/types";
 
-async function fetchOverview(id: string): Promise<[Overview, Finding[], Workpaper]> {
+async function fetchOverview(
+  id: string,
+): Promise<[Overview, Finding[], Workpaper]> {
   const [o, wp] = await Promise.all([
     api<Overview>(`/engagements/${id}/overview`),
     api<Workpaper>(`/engagements/${id}/workpaper`),
   ]);
-  const f = o.latest_run ? await api<Finding[]>(`/runs/${o.latest_run.id}/findings`) : [];
+  const f = o.latest_run
+    ? await api<Finding[]>(`/runs/${o.latest_run.id}/findings`)
+    : [];
   return [o, f, wp];
 }
 
@@ -87,7 +91,10 @@ export default function EngagementPage() {
   const pending = current?.status === "queued" || current?.status === "running";
   useEffect(() => {
     if (!pending) return;
-    const t = setInterval(() => load().catch((e) => setError(errorText(e))), 2000);
+    const t = setInterval(
+      () => load().catch((e) => setError(errorText(e))),
+      2000,
+    );
     return () => clearInterval(t);
   }, [pending, load]);
 
@@ -134,14 +141,20 @@ export default function EngagementPage() {
             <Link href="/" className="text-xs text-white/70 hover:text-white">
               ← Semua penugasan
             </Link>
-            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{eng.client_name}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              {eng.client_name}
+            </h1>
             <p className="text-sm text-white/75">
-              Uji jurnal SA 240 · Periode {formatDay(eng.period_start)} – {formatDay(eng.period_end)}
+              Uji jurnal SA 240 · Periode {formatDay(eng.period_start)} –{" "}
+              {formatDay(eng.period_end)}
             </p>
             <dl className="flex flex-wrap gap-x-8 gap-y-2 pt-2 text-sm">
               {[
                 ["Materialitas", formatRp(eng.overall_materiality)],
-                ["Materialitas pelaksanaan", formatRp(eng.performance_materiality)],
+                [
+                  "Materialitas pelaksanaan",
+                  formatRp(eng.performance_materiality),
+                ],
                 ["Tanggal neraca", formatDay(eng.balance_date)],
               ].map(([k, v]) => (
                 <div key={k}>
@@ -153,13 +166,21 @@ export default function EngagementPage() {
           </div>
           {scr && (
             <div className="flex flex-wrap items-end gap-8">
-              <button className="text-left" onClick={() => openRisk({ minCriteria: scr.data.priority_min_criteria })}>
-                <span className="block text-xs text-white/70">Jurnal prioritas untuk diuji</span>
+              <button
+                className="text-left"
+                onClick={() =>
+                  openRisk({ minCriteria: scr.data.priority_min_criteria })
+                }
+              >
+                <span className="block text-xs text-white/70">
+                  Jurnal prioritas untuk diuji
+                </span>
                 <span className="block text-5xl font-semibold leading-tight tracking-tight">
                   {formatInt(scr.data.priority_journals)}
                 </span>
                 <span className="block text-xs text-white/70">
-                  dari {formatInt(scr.data.journal_count)} jurnal · lihat daftar →
+                  dari {formatInt(scr.data.journal_count)} jurnal · lihat daftar
+                  →
                 </span>
               </button>
               <div className="w-44 space-y-1.5 pb-1">
@@ -172,7 +193,9 @@ export default function EngagementPage() {
                 <div className="h-2 overflow-hidden rounded-full bg-white/20">
                   <div
                     className="h-full rounded-full bg-[#6aabf1]"
-                    style={{ width: `${(100 * cov.tested) / Math.max(1, cov.total)}%` }}
+                    style={{
+                      width: `${(100 * cov.tested) / Math.max(1, cov.total)}%`,
+                    }}
                   />
                 </div>
               </div>
@@ -181,7 +204,10 @@ export default function EngagementPage() {
         </div>
         <div className="mt-6 flex flex-wrap gap-2">
           {run && (
-            <a className="btn-hero btn-hero-main" href={`/api/runs/${run.id}/results.xlsx`}>
+            <a
+              className="btn-hero btn-hero-main"
+              href={`/api/runs/${run.id}/results.xlsx`}
+            >
               Ekspor hasil uji (Excel)
             </a>
           )}
@@ -193,19 +219,38 @@ export default function EngagementPage() {
           <Link className="btn-hero" href={`/engagements/${eng.id}/tim`}>
             Tim
           </Link>
-          <Link className="btn-hero" href={`/engagements/${eng.id}/penyesuaian`}>
+          <Link
+            className="btn-hero"
+            href={`/engagements/${eng.id}/penyesuaian`}
+          >
             Penyesuaian &amp; TB disesuaikan
           </Link>
           <Link className="btn-hero" href={`/engagements/${eng.id}/lead-sheet`}>
             Lead schedule
           </Link>
+          <Link className="btn-hero" href={`/engagements/${eng.id}/analitis`}>
+            Analytical review
+          </Link>
           {run && (
-            <Link className="btn-hero" href={`/engagements/${eng.id}/kertas-kerja`}>
+            <Link
+              className="btn-hero"
+              href={`/engagements/${eng.id}/kertas-kerja`}
+            >
               Kertas kerja (JE-4/5/6)
             </Link>
           )}
-          <button className="btn-hero" onClick={runTests} disabled={busy || pending || !gl}>
-            {pending ? "Uji jurnal berjalan…" : busy ? "Memulai…" : run ? "Jalankan ulang uji jurnal" : "Jalankan uji jurnal"}
+          <button
+            className="btn-hero"
+            onClick={runTests}
+            disabled={busy || pending || !gl}
+          >
+            {pending
+              ? "Uji jurnal berjalan…"
+              : busy
+                ? "Memulai…"
+                : run
+                  ? "Jalankan ulang uji jurnal"
+                  : "Jalankan uji jurnal"}
           </button>
         </div>
       </section>
@@ -215,10 +260,15 @@ export default function EngagementPage() {
         <div className="card flex flex-wrap items-center gap-3 text-sm">
           <Badge value={current.status} />
           <span>
-            Run terbaru {current.id.slice(0, 8)} ({current.test_codes.join(", ")})
+            Run terbaru {current.id.slice(0, 8)} (
+            {current.test_codes.join(", ")})
             {pending && " — memperbarui tiap 2 detik…"}
           </span>
-          {current.error && <span className="text-red-700 dark:text-red-300">Galat: {current.error}</span>}
+          {current.error && (
+            <span className="text-red-700 dark:text-red-300">
+              Galat: {current.error}
+            </span>
+          )}
           <Link className="underline" href={`/runs/${current.id}`}>
             detail
           </Link>
@@ -241,7 +291,13 @@ export default function EngagementPage() {
           style={{ borderColor: "var(--line)" }}
         >
           {TABS.map(([key, label]) => (
-            <button key={key} role="tab" aria-selected={tab === key} className="tab" onClick={() => setTab(key)}>
+            <button
+              key={key}
+              role="tab"
+              aria-selected={tab === key}
+              className="tab"
+              onClick={() => setTab(key)}
+            >
               {label}
             </button>
           ))}
@@ -261,12 +317,21 @@ export default function EngagementPage() {
         />
       )}
       {run && wp && tab === "ringkasan" && (
-        <WorkpaperProgress engagementId={eng.id} wp={wp} prio={scr?.data.priority_journals ?? 0} />
+        <WorkpaperProgress
+          engagementId={eng.id}
+          wp={wp}
+          prio={scr?.data.priority_journals ?? 0}
+        />
       )}
 
       {(!run || tab === "data") && (
         <>
-          <DataSources engagementId={eng.id} uploads={ov.uploads} gl={gl} tb={tb} />
+          <DataSources
+            engagementId={eng.id}
+            uploads={ov.uploads}
+            gl={gl}
+            tb={tb}
+          />
           <ScreeningParams engagement={eng} onSaved={load} />
           <section className="card">
             <h2 className="h2">Riwayat run</h2>
@@ -289,7 +354,10 @@ export default function EngagementPage() {
                     {ov.runs.map((r) => (
                       <tr key={r.id}>
                         <td>
-                          <Link className="mono underline" href={`/runs/${r.id}`}>
+                          <Link
+                            className="mono underline"
+                            href={`/runs/${r.id}`}
+                          >
                             {r.id.slice(0, 8)}
                           </Link>
                         </td>
@@ -297,8 +365,12 @@ export default function EngagementPage() {
                           <Badge value={r.status} />
                         </td>
                         <td className="text-xs">{r.test_codes.join(", ")}</td>
-                        <td className="mono">{r.dataset_sha256?.slice(0, 16) ?? "-"}</td>
-                        <td className="mono">{r.datasets?.tb?.dataset_sha256.slice(0, 16) ?? "-"}</td>
+                        <td className="mono">
+                          {r.dataset_sha256?.slice(0, 16) ?? "-"}
+                        </td>
+                        <td className="mono">
+                          {r.datasets?.tb?.dataset_sha256.slice(0, 16) ?? "-"}
+                        </td>
                         <td>{formatDate(r.created_at)}</td>
                       </tr>
                     ))}
@@ -332,11 +404,19 @@ function DataSources({
   gl: EngagementUpload | null;
   tb: EngagementUpload | null;
 }) {
-  const slot = (title: string, code: string, ds: EngagementUpload | null, hint: string) => (
+  const slot = (
+    title: string,
+    code: string,
+    ds: EngagementUpload | null,
+    hint: string,
+  ) => (
     <div className="card space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">{title}</h3>
-        <Link className="btn-outline" href={`/upload?engagement=${engagementId}&template=${code}`}>
+        <Link
+          className="btn-outline"
+          href={`/upload?engagement=${engagementId}&template=${code}`}
+        >
           {ds ? "Ganti" : "Unggah"}
         </Link>
       </div>
@@ -357,13 +437,33 @@ function DataSources({
   );
   const pendingUploads = uploads.filter((u) => !u.dataset_sha256);
   const others = uploads.filter(
-    (u) => u.dataset_sha256 && !["general-ledger", "trial-balance"].includes(u.template_code),
+    (u) =>
+      u.dataset_sha256 &&
+      !["general-ledger", "trial-balance", "trial-balance-py"].includes(
+        u.template_code,
+      ),
   );
   return (
     <section className="space-y-3">
       <div className="grid gap-3 md:grid-cols-2">
-        {slot("Buku besar / data jurnal (GL)", "general-ledger", gl, "Wajib: seluruh baris jurnal periode audit.")}
-        {slot("Neraca saldo (TB)", "trial-balance", tb, "Untuk rollforward: saldo awal + mutasi GL = saldo akhir TB.")}
+        {slot(
+          "Buku besar / data jurnal (GL)",
+          "general-ledger",
+          gl,
+          "Wajib: seluruh baris jurnal periode audit.",
+        )}
+        {slot(
+          "Neraca saldo (TB)",
+          "trial-balance",
+          tb,
+          "Untuk rollforward: saldo awal + mutasi GL = saldo akhir TB.",
+        )}
+        {slot(
+          "Neraca saldo tahun lalu (opsional)",
+          "trial-balance-py",
+          latestDataset(uploads, "trial-balance-py"),
+          "Pembanding analytical review. Tanpa ini, akun neraca memakai saldo awal TB dan akun laba rugi tidak punya PY.",
+        )}
       </div>
       {pendingUploads.length > 0 && (
         <div className="card text-sm">
@@ -425,28 +525,44 @@ function Results({
   const journals = useMemo(
     () =>
       findings
-        .filter((f) => f.test_code === "je_risk_screening" && f.data.kind === "journal")
-        .map((f) => ({ ...(f.data as unknown as JournalHit), row_refs: f.row_refs })),
+        .filter(
+          (f) =>
+            f.test_code === "je_risk_screening" && f.data.kind === "journal",
+        )
+        .map((f) => ({
+          ...(f.data as unknown as JournalHit),
+          row_refs: f.row_refs,
+        })),
     [findings],
   );
   const rollforward = useMemo(
     () =>
       findings
-        .filter((f) => f.test_code === "tb_rollforward" && f.data.kind === "rollforward")
+        .filter(
+          (f) =>
+            f.test_code === "tb_rollforward" && f.data.kind === "rollforward",
+        )
         .map((f) => f.data as unknown as RollforwardRow),
     [findings],
   );
   const contraPairs = useMemo(
     () =>
       findings
-        .filter((f) => f.test_code === "contra_accounts" && f.data.kind === "contra_pair")
+        .filter(
+          (f) =>
+            f.test_code === "contra_accounts" && f.data.kind === "contra_pair",
+        )
         .map((f) => f.data as unknown as ContraPair),
     [findings],
   );
-  const unbalanced = findings.filter((f) => f.test_code === "je_balance" && f.data.kind === "unbalanced_journal");
+  const unbalanced = findings.filter(
+    (f) => f.test_code === "je_balance" && f.data.kind === "unbalanced_journal",
+  );
 
   const months = useMemo(
-    () => bal?.data.monthly.map((m) => m.month) ?? [...flaggedByMonth(journals).keys()].sort(),
+    () =>
+      bal?.data.monthly.map((m) => m.month) ??
+      [...flaggedByMonth(journals).keys()].sort(),
     [bal, journals],
   );
   const names = useMemo(() => {
@@ -474,13 +590,22 @@ function Results({
         glUploadId={glUploadId}
       />
     ) : (
-      <p className="card text-sm">Penyaringan K1–K11 belum dijalankan pada run ini.</p>
+      <p className="card text-sm">
+        Penyaringan K1–K11 belum dijalankan pada run ini.
+      </p>
     );
   if (tab === "lawan")
     return contra ? (
-      <ContraAccounts summary={contra} pairs={contraPairs} glUploadId={glUploadId} engagementId={ov.engagement.id} />
+      <ContraAccounts
+        summary={contra}
+        pairs={contraPairs}
+        glUploadId={glUploadId}
+        engagementId={ov.engagement.id}
+      />
     ) : (
-      <p className="card text-sm">Analisis lawan akun belum dijalankan pada run ini.</p>
+      <p className="card text-sm">
+        Analisis lawan akun belum dijalankan pada run ini.
+      </p>
     );
   if (tab === "saldo")
     return (
@@ -492,13 +617,17 @@ function Results({
           </StatusLine>
           {!!bal?.data.derived_journal_count && (
             <StatusLine status="warning">
-              <b>No Jurnal bentukan sistem:</b> {formatInt(bal.data.derived_journal_count)} dari{" "}
-              {formatInt(bal.data.journal_count)} nomor jurnal (AUTO-…) tidak berasal dari klien. Keseimbangan per jurnal
-              bergantung pada aturan pengelompokan yang dikonfirmasi.
+              <b>No Jurnal bentukan sistem:</b>{" "}
+              {formatInt(bal.data.derived_journal_count)} dari{" "}
+              {formatInt(bal.data.journal_count)} nomor jurnal (AUTO-…) tidak
+              berasal dari klien. Keseimbangan per jurnal bergantung pada aturan
+              pengelompokan yang dikonfirmasi.
             </StatusLine>
           )}
           <StatusLine status={rf ? (rfOk ? "good" : "critical") : "none"}>
-            <b>Rollforward:</b> {rf?.summary ?? "tidak dapat diuji — TB belum tersedia, kelengkapan populasi GL belum terbukti. Unggah TB lalu jalankan ulang."}
+            <b>Rollforward:</b>{" "}
+            {rf?.summary ??
+              "tidak dapat diuji — TB belum tersedia, kelengkapan populasi GL belum terbukti. Unggah TB lalu jalankan ulang."}
           </StatusLine>
           {glb && (
             <StatusLine
@@ -527,7 +656,8 @@ function Results({
           )}
           {unbalanced.length > 10 && (
             <p className="muted text-xs">
-              Menampilkan 10 dari {formatInt(unbalanced.length)}; daftar lengkap ada di ekspor hasil (Excel).
+              Menampilkan 10 dari {formatInt(unbalanced.length)}; daftar lengkap
+              ada di ekspor hasil (Excel).
             </p>
           )}
         </div>
@@ -537,7 +667,8 @@ function Results({
       </>
     );
 
-  const share = (n: number) => `${((100 * n) / Math.max(1, scr?.data.journal_count ?? 1)).toFixed(1).replace(".", ",")}%`;
+  const share = (n: number) =>
+    `${((100 * n) / Math.max(1, scr?.data.journal_count ?? 1)).toFixed(1).replace(".", ",")}%`;
   return (
     <>
       <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -551,7 +682,13 @@ function Results({
           label="Total debit"
           value={formatRpShort(bal?.data.total_debit)}
           sub={`Selisih debit – kredit ${formatRp(bal?.data.difference)}`}
-          status={bal ? (Math.abs(bal.data.difference) < 1 ? "good" : "critical") : "none"}
+          status={
+            bal
+              ? Math.abs(bal.data.difference) < 1
+                ? "good"
+                : "critical"
+              : "none"
+          }
           onClick={() => setTab("saldo")}
         />
         <StatTile
@@ -564,7 +701,11 @@ function Results({
         <StatTile
           label="Jurnal terkena ≥1 kriteria"
           value={formatInt(scr?.data.flagged_journals)}
-          sub={scr ? `${share(scr.data.flagged_journals)} dari populasi` : undefined}
+          sub={
+            scr
+              ? `${share(scr.data.flagged_journals)} dari populasi`
+              : undefined
+          }
           onClick={() => openRisk({})}
         />
       </section>
@@ -579,7 +720,9 @@ function Results({
                   className="flex w-full items-start gap-3 rounded-xl px-2 py-2 text-left hover:bg-hover"
                   onClick={() =>
                     x.tab === "risiko" && x.level === "warning"
-                      ? openRisk({ minCriteria: scr?.data.priority_min_criteria ?? 2 })
+                      ? openRisk({
+                          minCriteria: scr?.data.priority_min_criteria ?? 2,
+                        })
                       : setTab(x.tab)
                   }
                 >
@@ -607,25 +750,50 @@ function Results({
       {scr && (
         <section className="card">
           <h2 className="h2 mb-1">Hasil kriteria risiko K1–K11 (JE-3)</h2>
-          <p className="muted mb-3 text-xs">Jumlah jurnal · nilai baris terkena. Klik kriteria untuk membuka jurnalnya.</p>
-          <CriteriaBars criteria={scr.data.criteria} selected={null} onSelect={(criterion) => openRisk({ criterion })} />
+          <p className="muted mb-3 text-xs">
+            Jumlah jurnal · nilai baris terkena. Klik kriteria untuk membuka
+            jurnalnya.
+          </p>
+          <CriteriaBars
+            criteria={scr.data.criteria}
+            selected={null}
+            onSelect={(criterion) => openRisk({ criterion })}
+          />
         </section>
       )}
     </>
   );
 }
 
-function RollforwardTable({ rows, total }: { rows: RollforwardRow[]; total: Overview["summaries"]["tb_rollforward"] extends infer T ? T extends { data: infer D } ? D : never : never }) {
+function RollforwardTable({
+  rows,
+  total,
+}: {
+  rows: RollforwardRow[];
+  total: Overview["summaries"]["tb_rollforward"] extends infer T
+    ? T extends { data: infer D }
+      ? D
+      : never
+    : never;
+}) {
   const [onlyDiff, setOnlyDiff] = useState(false);
   const isDiff = (r: RollforwardRow) => Math.abs(r.difference) >= 1 || !r.in_tb;
   const shown = onlyDiff ? rows.filter(isDiff) : rows;
-  const money = (v: number | null) => <td className="whitespace-nowrap text-right tabular-nums">{formatRp(v)}</td>;
+  const money = (v: number | null) => (
+    <td className="whitespace-nowrap text-right tabular-nums">{formatRp(v)}</td>
+  );
   return (
     <section className="card space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="h2 mb-0">Rollforward saldo per akun (TB awal + mutasi GL = TB akhir)</h2>
+        <h2 className="h2 mb-0">
+          Rollforward saldo per akun (TB awal + mutasi GL = TB akhir)
+        </h2>
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />
+          <input
+            type="checkbox"
+            checked={onlyDiff}
+            onChange={(e) => setOnlyDiff(e.target.checked)}
+          />
           Hanya akun berselisih
         </label>
       </div>
@@ -645,18 +813,27 @@ function RollforwardTable({ rows, total }: { rows: RollforwardRow[]; total: Over
           </thead>
           <tbody>
             {shown.map((r) => (
-              <tr key={r.account} className={isDiff(r) ? "bg-red-50 dark:bg-red-950/40" : ""}>
+              <tr
+                key={r.account}
+                className={isDiff(r) ? "bg-red-50 dark:bg-red-950/40" : ""}
+              >
                 <td className="font-mono text-xs">{r.account}</td>
                 <td>
                   {r.account_name}
-                  {!r.in_tb && <span className="ml-1 text-xs text-red-700 dark:text-red-300">(tidak ada di TB)</span>}
+                  {!r.in_tb && (
+                    <span className="ml-1 text-xs text-red-700 dark:text-red-300">
+                      (tidak ada di TB)
+                    </span>
+                  )}
                 </td>
                 {money(r.opening)}
                 {money(r.debit)}
                 {money(r.credit)}
                 {money(r.computed_closing)}
                 {money(r.tb_closing)}
-                <td className={`whitespace-nowrap text-right tabular-nums ${isDiff(r) ? "font-semibold text-red-700 dark:text-red-300" : ""}`}>
+                <td
+                  className={`whitespace-nowrap text-right tabular-nums ${isDiff(r) ? "font-semibold text-red-700 dark:text-red-300" : ""}`}
+                >
                   {isDiff(r) ? `✕ ${formatRp(r.difference)}` : "✓ 0"}
                 </td>
               </tr>
@@ -677,7 +854,13 @@ function RollforwardTable({ rows, total }: { rows: RollforwardRow[]; total: Over
   );
 }
 
-function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSaved: () => Promise<unknown> }) {
+function ScreeningParams({
+  engagement,
+  onSaved,
+}: {
+  engagement: Engagement;
+  onSaved: () => Promise<unknown>;
+}) {
   const p = engagement.effective_screening_params;
   const init = useCallback(
     () => ({
@@ -689,10 +872,18 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
       round: String(p?.round_multiple ?? ""),
       pairs: formatPairs(p?.account_pairs),
       contra_max: String(p?.contra_max_journals ?? ""),
-      contra_share: String(Number((100 * (p?.contra_max_share ?? 0.05)).toFixed(2))),
+      contra_share: String(
+        Number((100 * (p?.contra_max_share ?? 0.05)).toFixed(2)),
+      ),
       prio: String(p?.priority_min_criteria ?? 2),
-      om: engagement.overall_materiality === null ? "" : String(Number(engagement.overall_materiality)),
-      pm: engagement.performance_materiality === null ? "" : String(Number(engagement.performance_materiality)),
+      om:
+        engagement.overall_materiality === null
+          ? ""
+          : String(Number(engagement.overall_materiality)),
+      pm:
+        engagement.performance_materiality === null
+          ? ""
+          : String(Number(engagement.performance_materiality)),
     }),
     [p, engagement],
   );
@@ -702,9 +893,12 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const set = (k: keyof ReturnType<typeof init>) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-    setF((x) => ({ ...x, [k]: e.target.value }));
-  const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(/[^\d]/g, "")));
+  const set =
+    (k: keyof ReturnType<typeof init>) =>
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setF((x) => ({ ...x, [k]: e.target.value }));
+  const num = (v: string) =>
+    v.trim() === "" ? null : Number(v.replace(/[^\d]/g, ""));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -713,7 +907,10 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
     setMsg(null);
     try {
       const share = Number(f.contra_share.replace(",", ".")) / 100;
-      if (!(share > 0 && share <= 1)) throw new Error("Batas porsi lawan akun harus lebih dari 0 dan paling banyak 100%.");
+      if (!(share > 0 && share <= 1))
+        throw new Error(
+          "Batas porsi lawan akun harus lebih dari 0 dan paling banyak 100%.",
+        );
       await patchJson(`/engagements/${engagement.id}`, {
         overall_materiality: num(f.om),
         performance_materiality: num(f.pm),
@@ -731,7 +928,9 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
         }),
       });
       await onSaved();
-      setMsg("Tersimpan dan tercatat di audit log. Jalankan ulang uji jurnal agar parameter baru dipakai.");
+      setMsg(
+        "Tersimpan dan tercatat di audit log. Jalankan ulang uji jurnal agar parameter baru dipakai.",
+      );
     } catch (e2) {
       setErr(errorText(e2));
     } finally {
@@ -739,10 +938,20 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
     }
   }
 
-  const field = (label: string, k: keyof ReturnType<typeof init>, hint: string, type = "text") => (
+  const field = (
+    label: string,
+    k: keyof ReturnType<typeof init>,
+    hint: string,
+    type = "text",
+  ) => (
     <label className="block space-y-1">
       <span className="text-sm font-medium">{label}</span>
-      <input className="input block w-full" type={type} value={f[k]} onChange={set(k)} />
+      <input
+        className="input block w-full"
+        type={type}
+        value={f[k]}
+        onChange={set(k)}
+      />
       <span className="muted block text-xs">{hint}</span>
     </label>
   );
@@ -766,30 +975,93 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
               <ErrorBox message={err} />
             </div>
           )}
-          {field("Materialitas keseluruhan (Rp)", "om", "Dipakai di memo JE-0.")}
-          {field("Materialitas pelaksanaan (Rp)", "pm", "K9: baris ≥ nilai ini.")}
-          {field("Awalan akun pendapatan", "revenue", "K1, pisahkan dengan koma (mis. 4).")}
-          {field("Awalan akun estimasi", "estimate", "K7: CKPN, provisi, cadangan (mis. 1209, 2301).")}
-          {field("Awal window akhir periode", "window_start", "K2: tanggal posting mulai.", "date")}
-          {field("Akhir window (setelah tutup buku)", "window_end", "K2: tanggal period lock.", "date")}
-          {field("User tidak biasa", "users", "K3: direksi, IT, user tidak dikenal (mis. dir01, itadmin).")}
-          {field("Kelipatan angka bulat (Rp)", "round", "K5: nilai baris habis dibagi angka ini.")}
+          {field(
+            "Materialitas keseluruhan (Rp)",
+            "om",
+            "Dipakai di memo JE-0.",
+          )}
+          {field(
+            "Materialitas pelaksanaan (Rp)",
+            "pm",
+            "K9: baris ≥ nilai ini.",
+          )}
+          {field(
+            "Awalan akun pendapatan",
+            "revenue",
+            "K1, pisahkan dengan koma (mis. 4).",
+          )}
+          {field(
+            "Awalan akun estimasi",
+            "estimate",
+            "K7: CKPN, provisi, cadangan (mis. 1209, 2301).",
+          )}
+          {field(
+            "Awal window akhir periode",
+            "window_start",
+            "K2: tanggal posting mulai.",
+            "date",
+          )}
+          {field(
+            "Akhir window (setelah tutup buku)",
+            "window_end",
+            "K2: tanggal period lock.",
+            "date",
+          )}
+          {field(
+            "User tidak biasa",
+            "users",
+            "K3: direksi, IT, user tidak dikenal (mis. dir01, itadmin).",
+          )}
+          {field(
+            "Kelipatan angka bulat (Rp)",
+            "round",
+            "K5: nilai baris habis dibagi angka ini.",
+          )}
           <label className="block space-y-1 md:col-span-2">
-            <span className="text-sm font-medium">Kombinasi akun tidak lazim (K10)</span>
-            <textarea className="input block min-h-20 w-full font-mono" value={f.pairs} onChange={set("pairs")} placeholder="12 > 6 Dr Piutang – Cr Beban" />
+            <span className="text-sm font-medium">
+              Kombinasi akun tidak lazim (K10)
+            </span>
+            <textarea
+              className="input block min-h-20 w-full font-mono"
+              value={f.pairs}
+              onChange={set("pairs")}
+              placeholder="12 > 6 Dr Piutang – Cr Beban"
+            />
             <span className="muted block text-xs">
-              Satu aturan per baris: awalan akun debit &gt; awalan akun kredit, lalu keterangan. Ditetapkan auditor (deterministik).
+              Satu aturan per baris: awalan akun debit &gt; awalan akun kredit,
+              lalu keterangan. Ditetapkan auditor (deterministik).
             </span>
           </label>
-          {field("Lawan akun jarang: maks. jurnal", "contra_max", "K11: pasangan akun muncul di ≤ jumlah jurnal ini. Kosong = tidak dipakai.")}
-          {field("Lawan akun jarang: maks. porsi (%)", "contra_share", "K11: dan ≤ persen ini dari jurnal masing-masing akun.")}
+          {field(
+            "Lawan akun jarang: maks. jurnal",
+            "contra_max",
+            "K11: pasangan akun muncul di ≤ jumlah jurnal ini. Kosong = tidak dipakai.",
+          )}
+          {field(
+            "Lawan akun jarang: maks. porsi (%)",
+            "contra_share",
+            "K11: dan ≤ persen ini dari jurnal masing-masing akun.",
+          )}
           <p className="text-sm md:col-span-2">
             Kategori akun untuk aturan lawan akun (K11):{" "}
-            <Link className="underline" href={`/engagements/${engagement.id}/akun`}>
-              buka pemetaan akun ({Object.keys(engagement.screening_params?.account_map ?? {}).length} akun dipetakan)
+            <Link
+              className="underline"
+              href={`/engagements/${engagement.id}/akun`}
+            >
+              buka pemetaan akun (
+              {
+                Object.keys(engagement.screening_params?.account_map ?? {})
+                  .length
+              }{" "}
+              akun dipetakan)
             </Link>
           </p>
-          {field("Ambang prioritas (jumlah kriteria)", "prio", "Jurnal dengan ≥ jumlah kriteria ini diuji 100%.", "number")}
+          {field(
+            "Ambang prioritas (jumlah kriteria)",
+            "prio",
+            "Jurnal dengan ≥ jumlah kriteria ini diuji 100%.",
+            "number",
+          )}
           <div className="flex items-center gap-3 md:col-span-2">
             <button className="btn" type="submit" disabled={busy}>
               {busy ? "Menyimpan…" : "Simpan parameter"}
@@ -802,7 +1074,15 @@ function ScreeningParams({ engagement, onSaved }: { engagement: Engagement; onSa
   );
 }
 
-function WorkpaperProgress({ engagementId, wp, prio }: { engagementId: string; wp: Workpaper; prio: number }) {
+function WorkpaperProgress({
+  engagementId,
+  wp,
+  prio,
+}: {
+  engagementId: string;
+  wp: Workpaper;
+  prio: number;
+}) {
   const s = wp.summary;
   const signed = wp.entries.signoff;
   const stale = signed.filter((x) => x.stale).length;
@@ -810,24 +1090,49 @@ function WorkpaperProgress({ engagementId, wp, prio }: { engagementId: string; w
     <section className="card space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="h2 mb-0">Progres kertas kerja</h2>
-        <Link className="underline text-sm" href={`/engagements/${engagementId}/kertas-kerja`}>
+        <Link
+          className="underline text-sm"
+          href={`/engagements/${engagementId}/kertas-kerja`}
+        >
           Buka kertas kerja →
         </Link>
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <StatusLine status={s.je_tested >= prio && s.je_incomplete === 0 && prio > 0 ? "good" : "warning"}>
-          JE-4: {formatInt(s.je_tested)} dari {formatInt(prio)} jurnal prioritas diuji ({s.je_incomplete} belum selesai)
+        <StatusLine
+          status={
+            s.je_tested >= prio && s.je_incomplete === 0 && prio > 0
+              ? "good"
+              : "warning"
+          }
+        >
+          JE-4: {formatInt(s.je_tested)} dari {formatInt(prio)} jurnal prioritas
+          diuji ({s.je_incomplete} belum selesai)
         </StatusLine>
-        <StatusLine status={s.je_exceptions + s.topside_exceptions ? "critical" : "good"}>
+        <StatusLine
+          status={s.je_exceptions + s.topside_exceptions ? "critical" : "good"}
+        >
           {s.je_exceptions + s.topside_exceptions} pengecualian
         </StatusLine>
-        <StatusLine status={s.fraud_indications ? "critical" : s.findings_open ? "warning" : "good"}>
-          JE-6: {s.findings} temuan ({s.findings_open} terbuka) · salah saji {formatRp(s.misstatement_total)}
+        <StatusLine
+          status={
+            s.fraud_indications
+              ? "critical"
+              : s.findings_open
+                ? "warning"
+                : "good"
+          }
+        >
+          JE-6: {s.findings} temuan ({s.findings_open} terbuka) · salah saji{" "}
+          {formatRp(s.misstatement_total)}
         </StatusLine>
-        <StatusLine status={signed.length === 0 ? "none" : stale ? "warning" : "good"}>
+        <StatusLine
+          status={signed.length === 0 ? "none" : stale ? "warning" : "good"}
+        >
           {signed.length} paraf{stale ? ` (${stale} kedaluwarsa)` : ""}
         </StatusLine>
-        <StatusLine status={s.notes_open ? "warning" : "good"}>{s.notes_open} catatan reviu terbuka</StatusLine>
+        <StatusLine status={s.notes_open ? "warning" : "good"}>
+          {s.notes_open} catatan reviu terbuka
+        </StatusLine>
       </div>
     </section>
   );

@@ -398,7 +398,13 @@ export interface ContraPair {
   judgeable: boolean;
   anomaly: boolean;
   reasons: string[];
-  top_journals: { journal_no: string; posting_date: string; amount: number; certain: boolean; row_refs: number[] }[];
+  top_journals: {
+    journal_no: string;
+    posting_date: string;
+    amount: number;
+    certain: boolean;
+    row_refs: number[];
+  }[];
 }
 
 export interface SummaryFinding<T> {
@@ -454,7 +460,14 @@ export interface RollforwardRow {
 
 export type Tick = "✓" | "✗" | "N/A" | null;
 export type Attributes = Partial<Record<"A" | "B" | "C" | "D" | "E", Tick>>;
-export type WpKind = "memo" | "je_test" | "topside" | "finding" | "signoff" | "review_note" | "adjustment";
+export type WpKind =
+  | "memo"
+  | "je_test"
+  | "topside"
+  | "finding"
+  | "signoff"
+  | "review_note"
+  | "adjustment";
 
 export interface WpEntry<T = Record<string, unknown>> {
   id: number;
@@ -484,7 +497,12 @@ export interface JeTestData {
   wp_ref?: string;
   finding_ref?: string;
   deleted?: boolean;
-  snapshot?: { run_id: string; value: number; posting_date: string; criteria: string[] };
+  snapshot?: {
+    run_id: string;
+    value: number;
+    posting_date: string;
+    criteria: string[];
+  };
 }
 
 export interface TopsideData {
@@ -568,7 +586,10 @@ export interface AdjustedTb {
   entries_on_other_tb: string[];
 }
 
-export type LeadSheetAmounts = Record<"py" | "unadjusted" | "aje" | "rje" | "audited" | "paje", number>;
+export type LeadSheetAmounts = Record<
+  "py" | "unadjusted" | "aje" | "rje" | "audited" | "paje",
+  number
+>;
 
 export interface LeadSheetRow extends LeadSheetAmounts {
   account: string;
@@ -577,7 +598,13 @@ export interface LeadSheetRow extends LeadSheetAmounts {
 }
 
 export interface LeadSheets {
-  lines: { code: string; name: string; section: string; accounts: LeadSheetRow[]; totals: LeadSheetAmounts }[];
+  lines: {
+    code: string;
+    name: string;
+    section: string;
+    accounts: LeadSheetRow[];
+    totals: LeadSheetAmounts;
+  }[];
   unmapped: LeadSheetRow[];
   totals: LeadSheetAmounts;
   tb_upload_id: string;
@@ -585,6 +612,50 @@ export interface LeadSheets {
   fs_line_set: string;
   entry_refs: string[];
   entries_on_other_tb: string[];
+}
+
+export interface FluctuationRow {
+  current: number;
+  py: number | null;
+  change: number | null;
+  change_pct: number | null;
+  threshold: number | null;
+  flagged: boolean;
+  py_source: "tb_py" | "opening" | "none";
+}
+
+export interface FluctuationAccount extends FluctuationRow {
+  account: string;
+  name: string | null;
+}
+
+export interface AnalyticalReview {
+  lines: (FluctuationRow & {
+    code: string;
+    name: string;
+    section: string;
+    accounts: FluctuationAccount[];
+  })[];
+  unmapped: FluctuationAccount[];
+  ratios: {
+    code: string;
+    name: string;
+    current: number | null;
+    py: number | null;
+  }[];
+  flagged_count: number;
+  params: {
+    pm: number | null;
+    k: number;
+    pct: number;
+    days: number;
+    py_source: "tb_py" | "opening";
+  };
+  tb_upload_id: string;
+  tb_dataset_sha256: string;
+  py_upload_id: string | null;
+  py_dataset_sha256: string | null;
+  entry_refs: string[];
 }
 
 export interface WorkpaperSummary {
