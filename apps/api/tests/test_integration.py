@@ -1031,6 +1031,14 @@ def test_lead_sheets_and_kkp_export(client):
     assert lines["kas_setara_kas"]["change"] == 0 and not lines["kas_setara_kas"]["flagged"]
     assert ar["flagged_count"] == 2  # revenue and the credited receivable line
     assert client.get(f"/engagements/{eid}/analytical-review?k=-1", headers=H).status_code == 400
+    r = client.get(f"/engagements/{eid}/analytical-review.xlsx?pct=0", headers=H)
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'report.export'"
+              " AND params->>'engagement_id' = %s ORDER BY id", (eid,))  # fmt: skip
+    assert log[-1]["params"]["format"] == "analytical_review.xlsx"
+    assert log[-1]["params"]["params"]["pct"] == 0 and log[-1]["result"]["flagged_count"] == 2
+    assert log[-1]["result"]["sha256"] == hashlib.sha256(r.content).hexdigest()
+    assert log[-1]["result"]["py_dataset_sha256"] == ar["py_dataset_sha256"]
 
 
 def test_engagement_on_prefix_categories_keeps_v1():

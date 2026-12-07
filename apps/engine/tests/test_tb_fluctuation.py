@@ -89,3 +89,27 @@ def test_registered_and_runs_through_engine():
     res = run_audit(cur, roles, ["tb_fluctuation"], {"tb_fluctuation": {"pm": 500}},
                     datasets={"tb_py": (py, roles)})
     assert {x.data["account"] for x in res.results[0].findings[1:]} == {"1201", "4101", "5101"}
+
+
+def test_xlsx_summary_ratios_and_flagged_rows():
+    import io
+
+    from openpyxl import load_workbook
+
+    from audit_engine.reports.analytical_review import build_analytical_review
+
+    xlsx = build_analytical_review(
+        {"client_name": "PT Contoh", "period_start": "2025-01-01", "period_end": "2025-12-31"},
+        analyse(CUR, PY, FS_MAP, {"pm": 500}),
+        {"tb_upload_id": "u1", "tb_dataset_sha256": "ab" * 32, "py_upload_id": "u0",
+         "py_dataset_sha256": "cd" * 32, "entry_refs": [], "generated_at": "2026-12-07"},
+    )  # fmt: skip
+    wb = load_workbook(io.BytesIO(xlsx))
+    assert wb.sheetnames == ["AR-0 Ringkasan", "AR-1 Fluktuasi"]
+    ar0 = wb["AR-0 Ringkasan"]
+    assert ar0["B9"].value == "ab" * 32 and ar0["B11"].value == "cd" * 32
+    assert ar0["B14"].value == 3 and ar0["A18"].value == "Rasio lancar (x)"
+    rows = {r[1]: r for r in wb["AR-1 Fluktuasi"].iter_rows(min_row=5, values_only=True)}
+    ar = rows["Piutang usaha"]
+    assert ar[3:9] == (1000, 3000, 2000, 2, 500, "Di atas ambang")
+    assert rows["1201"][2] == "Piutang" and rows["Kas dan setara kas"][8] == "Wajar"

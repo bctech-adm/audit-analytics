@@ -168,6 +168,12 @@ export default function AnalyticalReviewPage() {
         <span className="muted text-sm">
           PM: {formatRp(p.pm)} · periode {p.days} hari
         </span>
+        <a
+          className="btn-outline ml-auto"
+          href={`/api/engagements/${id}/analytical-review.xlsx?${new URLSearchParams(applied)}`}
+        >
+          Unduh KKP analytical review (Excel)
+        </a>
       </form>
 
       <div className="grid gap-3 md:grid-cols-5">

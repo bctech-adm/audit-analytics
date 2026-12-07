@@ -16,6 +16,7 @@ from audit_engine.adjustments import adjusted_tb
 from audit_engine.integrity.hashing import hash_records
 from audit_engine.lead_sheets import lead_sheets
 from audit_engine.mapping.fs_lines import FS_LINE_SET
+from audit_engine.reports.analytical_review import build_analytical_review
 from audit_engine.reports.lead_sheets import build_lead_sheets
 from audit_engine.tests.tb_fluctuation import analyse
 from fastapi import APIRouter, HTTPException, Response
@@ -327,16 +328,11 @@ def get_lead_sheets_xlsx(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTe
     )
 
 
-@router.get("/engagements/{engagement_id}/analytical-review")
-def get_analytical_review(
-    engagement_id: uuid.UUID,
-    conn: Conn,
-    tenant: CurrentTenant,
-    k: float = 1.0,
-    pct: float = 10.0,
-) -> dict:
-    """B4: audited balance (TB + AJE + RJE) per confirmed FS line vs prior year, flagged above
-    max(PM x k, |PY| x pct %), plus key ratios. Computed on demand (docs/API.md)."""
+def _analytical_review(
+    conn: psycopg.Connection, tenant, engagement_id, k: float, pct: float
+) -> tuple[dict, dict]:
+    """(engagement, B4 review + provenance): audited balance (TB + AJE + RJE) per confirmed FS
+    line vs prior year, flagged above max(PM x k, |PY| x pct %), plus key ratios."""
     eng = load_engagement(conn, tenant, engagement_id)
     tb_id = latest_dataset(conn, tenant.id, engagement_id, "trial-balance")
     if not tb_id:
@@ -366,7 +362,7 @@ def get_analytical_review(
             "SELECT dataset_sha256 FROM uploads WHERE id = %s", (upload_id,)
         ).fetchone()["dataset_sha256"]
 
-    return {
+    return eng, {
         **out,
         "tb_upload_id": str(tb_id),
         "tb_dataset_sha256": sha(tb_id),
@@ -374,3 +370,66 @@ def get_analytical_review(
         "py_dataset_sha256": sha(py_id) if py_id else None,
         "entry_refs": [e["ref"] for e in adj],
     }
+
+
+@router.get("/engagements/{engagement_id}/analytical-review")
+def get_analytical_review(
+    engagement_id: uuid.UUID,
+    conn: Conn,
+    tenant: CurrentTenant,
+    k: float = 1.0,
+    pct: float = 10.0,
+) -> dict:
+    """B4 analytical review, computed on demand (docs/API.md)."""
+    return _analytical_review(conn, tenant, engagement_id, k, pct)[1]
+
+
+@router.get("/engagements/{engagement_id}/analytical-review.xlsx")
+def get_analytical_review_xlsx(
+    engagement_id: uuid.UUID,
+    conn: Conn,
+    tenant: CurrentTenant,
+    k: float = 1.0,
+    pct: float = 10.0,
+) -> Response:
+    """KKP analytical review; TB and PY datasets are re-verified first and the export logged."""
+    eng, ar = _analytical_review(conn, tenant, engagement_id, k, pct)
+    for key in ("tb", "py"):
+        if not ar[f"{key}_upload_id"]:
+            continue
+        rows = conn.execute(
+            "SELECT data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+            (ar[f"{key}_upload_id"],),
+        ).fetchall()
+        if hash_records([r["data"] for r in rows]) != ar[f"{key}_dataset_sha256"]:
+            raise HTTPException(status_code=409, detail="integrity check failed: dataset changed")
+    xlsx = build_analytical_review(
+        {"client_name": eng["client_name"], "period_start": eng["period_start"],
+         "period_end": eng["period_end"]},
+        ar,
+        {**ar, "generated_at": datetime.now(UTC).isoformat(timespec="seconds")},
+    )  # fmt: skip
+    with conn.transaction():
+        db.log_action(
+            conn,
+            action="report.export",
+            actor=tenant.actor,
+            tenant_id=tenant.id,
+            upload_id=ar["tb_upload_id"],
+            params={"format": "analytical_review.xlsx", "engagement_id": str(engagement_id),
+                    "params": ar["params"], "entry_refs": ar["entry_refs"],
+                    "py_upload_id": ar["py_upload_id"]},
+            result={"bytes": len(xlsx), "sha256": hashlib.sha256(xlsx).hexdigest(),
+                    "tb_dataset_sha256": ar["tb_dataset_sha256"],
+                    "py_dataset_sha256": ar["py_dataset_sha256"],
+                    "flagged_count": ar["flagged_count"]},
+        )  # fmt: skip
+    return Response(
+        xlsx,
+        media_type=XLSX_MEDIA,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="Analytical-Review-{engagement_id}.xlsx"'
+            )
+        },
+    )

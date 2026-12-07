@@ -7,7 +7,9 @@
 - API `GET /engagements/{id}/analytical-review?k=&pct=` (TB + PY dataset sha256, entry refs); docs API.md + AUDIT-TESTS.md
 - Web: page `/engagements/[id]/analitis` (k/% controls, flagged count + ratio tiles, expandable lines), hero link, PY TB upload slot on the engagement page
 - Verified: make lint clean; make test: engine 284, api 30 unit, worker 8, web 47; tsc OK; API integration 30 passed twice on throwaway Postgres 17 (extended `test_lead_sheets_and_kkp_export`); make build + up, `scripts/smoke.py` OK, live `/analytical-review` OK, web `/analitis` 200
-- **Next:** B5 summary of audit differences (SAD). No KKP/xlsx export for B4 yet; budget comparison deferred
+- KKP export: `audit_engine/reports/analytical_review.py` (AR-0 summary/provenance/ratios, AR-1 per FS line + accounts, yellow explanation column on flagged rows); `GET /engagements/{id}/analytical-review.xlsx` re-hashes TB + PY datasets, logs `report.export` with k/pct; download button on `/analitis`
+- Verified (export): make lint exit 0 (also fixed 2 RUF028 in tb_fluctuation.py that slipped into the first B4 commit); make test: engine 285, api 30 unit, worker 8, web 47; tsc OK; API integration 30 passed twice on throwaway Postgres 17; make build + up, smoke OK, live `.xlsx` 200, web `/analitis` 200
+- **Next:** B5 summary of audit differences (SAD). Budget comparison deferred
 
 **Done (2026-12-07, branch `feat/je-testing`, committed) - B3 lead schedule per FS line:**
 - Engine `audit_engine/lead_sheets.py` (pure): accounts grouped by confirmed `fs_map` in `sak-1` order, PY (TB opening) / unadjusted / AJE / RJE / audited / PAJE, adjustment `refs` per account, `unmapped` kept; `reports/lead_sheets.py` xlsx (LS-0 summary + provenance, LS-n per line, Belum dipetakan)

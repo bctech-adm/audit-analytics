@@ -129,11 +129,18 @@ def analyse(
     return {
         "lines": lines,
         "unmapped": unmapped,
-        "ratios": [{"code": c, "name": n, "current": cur_r[c], "py": py_r[c]}
-                   for c, n in RATIO_NAMES.items()],  # fmt: skip
+        "ratios": [
+            {"code": c, "name": n, "current": cur_r[c], "py": py_r[c]}
+            for c, n in RATIO_NAMES.items()
+        ],
         "flagged_count": sum(ln["flagged"] for ln in lines),
-        "params": {"pm": pm, "k": k, "pct": pct, "days": days,
-                   "py_source": "tb_py" if py_tb is not None else "opening"},  # fmt: skip
+        "params": {
+            "pm": pm,
+            "k": k,
+            "pct": pct,
+            "days": days,
+            "py_source": "tb_py" if py_tb is not None else "opening",
+        },
     }
 
 
