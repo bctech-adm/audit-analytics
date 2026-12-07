@@ -198,7 +198,8 @@ def _je0(ws, eng, bal, rf, scr, prov, memo, signoffs) -> None:
     for so in signoffs:
         if so["ref"] in roles:
             r = 38 + roles.index(so["ref"])
-            ws.cell(r, 2, so["data"]["name"])
+            stale = " (kedaluwarsa - ada perubahan sesudah paraf)" if so.get("stale") else ""
+            ws.cell(r, 2, so["data"]["name"] + stale)
             ws.cell(r, 3, so["data"]["date"])
     _widths(ws, [44, 80, 14])
 

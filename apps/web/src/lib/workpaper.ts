@@ -9,13 +9,17 @@ export const ATTRS: { key: keyof Attributes; label: string }[] = [
   { key: "E", label: "E. Rasional bisnis" },
 ];
 export const TICKS: Exclude<Tick, null>[] = ["✓", "✗", "N/A"];
-export const SIGNOFF_ROLES: { key: string; label: string }[] = [
-  { key: "prepared", label: "Disusun oleh" },
-  { key: "senior", label: "Direviu oleh (Senior)" },
-  { key: "manager", label: "Direviu oleh (Manajer)" },
-  { key: "partner", label: "Direviu oleh (Partner)" },
-  { key: "eqr", label: "Direviu oleh (EQR, jika ada)" },
+// Mirrors api/app/workpaper.py SIGNOFF_SLOTS; the server enforces it, this only greys out buttons.
+export const SIGNOFF_ROLES: { key: string; label: string; level: string; minRole: string }[] = [
+  { key: "prepared", label: "Disusun oleh", level: "Disusun", minRole: "staff" },
+  { key: "senior", label: "Direviu oleh (Senior)", level: "Direviu", minRole: "senior" },
+  { key: "manager", label: "Direviu oleh (Manajer)", level: "Direviu", minRole: "manager" },
+  { key: "partner", label: "Direviu oleh (Partner)", level: "Disetujui", minRole: "partner" },
+  { key: "eqr", label: "Direviu oleh (EQR, jika ada)", level: "Disetujui", minRole: "partner" },
 ];
+const ROLE_RANK: Record<string, number> = { staff: 1, senior: 2, manager: 3, partner: 4 };
+export const roleCanSign = (role: string | undefined, minRole: string) =>
+  (ROLE_RANK[role ?? ""] ?? 0) >= ROLE_RANK[minRole];
 export const TOPSIDE_TYPES = ["Penyesuaian akhir periode", "Top-side", "Reklasifikasi", "Eliminasi konsolidasi"];
 export const CATEGORIES = ["Salah saji", "Defisiensi pengendalian", "Indikasi kecurangan", "Lainnya"];
 export const CHANNELS = [

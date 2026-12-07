@@ -6,6 +6,7 @@ Insert-only versions (table wp_entries); every write is also logged in audit_log
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import Literal
 
 import psycopg
@@ -116,10 +117,23 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
                 raise HTTPException(status_code=409, detail="belum ada run uji jurnal yang selesai")
             data["snapshot"] = journal_snapshot(conn, run_id, ref)
         if body.kind == "signoff":
+            if not tenant.user_id:
+                raise HTTPException(status_code=403, detail="paraf hanya oleh pengguna yang login")
             cur = workpaper.current(entries)
-            data["state_hash"] = workpaper.state_hash(
-                cur, latest_gl_run_id(conn, tenant.id, engagement_id)
-            )
+            h = workpaper.state_hash(cur, latest_gl_run_id(conn, tenant.id, engagement_id))
+            for e in cur["signoff"]:
+                e["stale"] = e["data"].get("state_hash") != h
+            err = workpaper.signoff_error(ref, tenant.role, str(tenant.user_id), cur["signoff"])
+            if err:
+                raise HTTPException(status_code=err[0], detail=err[1])
+            data = {
+                "name": tenant.user_name,
+                "date": date.today().isoformat(),
+                "level": workpaper.SIGNOFF_SLOTS[ref][0],
+                "role": tenant.role,
+                "user_id": str(tenant.user_id),
+                "state_hash": h,
+            }
         row = conn.execute(
             "INSERT INTO wp_entries (tenant_id, engagement_id, kind, ref, data, author)"
             " VALUES (%s,%s,%s,%s,%s,%s) RETURNING id, kind, ref, data, author, created_at",

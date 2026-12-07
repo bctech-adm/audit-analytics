@@ -7,14 +7,23 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 Tick = Literal["✓", "✗", "N/A"] | None
 ATTR_KEYS = ["A", "B", "C", "D", "E"]
-SIGNOFF_ROLES = ["prepared", "senior", "manager", "partner", "eqr"]
+# KKP sign-off slot -> (level, minimum user role). Admins manage users and never sign.
+SIGNOFF_SLOTS = {
+    "prepared": ("prepared", "staff"),
+    "senior": ("reviewed", "senior"),
+    "manager": ("reviewed", "manager"),
+    "partner": ("approved", "partner"),
+    "eqr": ("approved", "partner"),
+}
+SIGNOFF_ROLES = list(SIGNOFF_SLOTS)
+ROLE_RANK = {"staff": 1, "senior": 2, "manager": 3, "partner": 4}
+LEVEL_NEEDS = {"prepared": [], "reviewed": ["prepared"], "approved": ["prepared", "reviewed"]}
 
 
 class _Base(BaseModel):
@@ -84,8 +93,7 @@ class FindingData(_Base):
 
 
 class SignoffData(_Base):
-    name: str = Field(min_length=1)
-    date: date
+    """Client sends nothing; name, date, level, user and state hash are set by the server."""
 
 
 MODELS: dict[str, type[_Base]] = {
@@ -146,6 +154,27 @@ def state_hash(cur: dict[str, list[dict]], run_id) -> str:
     items = sorted((k, e["ref"], e["id"]) for k, es in cur.items() if k != "signoff" for e in es)
     payload = json.dumps({"run_id": str(run_id) if run_id else None, "entries": items})
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def signoff_error(
+    slot: str, role: str | None, user_id: str, signoffs: list[dict]
+) -> tuple[int, str] | None:
+    """(HTTP status, reason) why this user may not sign `slot` now; None = allowed.
+
+    `signoffs`: current sign-off entries with `stale` set. Only fresh ones count: a stale
+    sign-off no longer vouches for the paper.
+    """
+    level, min_role = SIGNOFF_SLOTS[slot]
+    if ROLE_RANK.get(role or "", 0) < ROLE_RANK[min_role]:
+        return 403, f"paraf {slot} butuh peran minimal {min_role}"
+    fresh = [e for e in signoffs if not e.get("stale")]
+    if any(e["ref"] != slot and e["data"].get("user_id") == user_id for e in fresh):
+        return 409, "pengguna yang sama tidak boleh memaraf lebih dari satu kolom"
+    have = {SIGNOFF_SLOTS[e["ref"]][0] for e in fresh if e["ref"] in SIGNOFF_SLOTS}
+    missing = [lv for lv in LEVEL_NEEDS[level] if lv not in have]
+    if missing:
+        return 409, f"paraf {slot} butuh paraf {', '.join(missing)} yang berlaku lebih dulu"
+    return None
 
 
 def summary(cur: dict[str, list[dict]]) -> dict:

@@ -17,11 +17,11 @@ from audit_engine.reports.kkp_je import build_kkp_je
 from audit_engine.reports.results import build_results_xlsx
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from app import db, workpaper
+from app import db
 from app.auth import Conn, CurrentTenant, Tenant
 from app.routes.templates import XLSX_MEDIA
 from app.routes.uploads import load_upload
-from app.routes.workpaper import load_entries
+from app.routes.workpaper import build_workpaper
 
 router = APIRouter()
 
@@ -146,7 +146,11 @@ def get_kkp_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Respon
     findings: dict[str, list[dict]] = {}
     for f in fetch_findings(conn, run_id, None):
         findings.setdefault(f["test_code"], []).append(f)
-    wp = workpaper.current(load_entries(conn, up["engagement_id"])) if up["engagement_id"] else {}
+    wp = (
+        build_workpaper(conn, tenant.id, up["engagement_id"])["entries"]
+        if up["engagement_id"]
+        else {}
+    )
     generated_at = datetime.now(UTC).isoformat(timespec="seconds")
     xlsx = build_kkp_je(
         engagement={

@@ -514,16 +514,44 @@ def test_je_engagement_flow_and_kkp_export(client):
     f2 = add("finding", {"description": "Indikasi", "category": "Indikasi kecurangan"})
     assert (f1["ref"], f2["ref"]) == ("1", "2")
     add("memo", {"scope": "Seluruh jurnal FY2026", "conclusion": "Lihat JE-6"})
-    add("signoff", {"name": "C. Hartono", "date": "2027-02-06"}, "manager")
+
+    # --- A1: multi-level sign-off (role-gated, ordered, one column per user) ---
+    st_id, st = _user(client, "staff")
+    se_id, se = _user(client, "senior")
+    pa_id, pa = _user(client, "partner")
+    r = client.put(
+        f"/engagements/{eid}/members", headers=H, json={"user_ids": [st_id, se_id, pa_id]}
+    )
+    assert r.status_code == 200, r.text
+
+    def sign(ref, who, status=201):
+        r = client.post(f"/engagements/{eid}/workpaper", headers=who,
+                        json={"kind": "signoff", "ref": ref, "data": {}})  # fmt: skip
+        assert r.status_code == status, r.text
+        return r.json()
+
+    add("signoff", {}, "prepared", status=403)  # API key cannot sign
+    sign("partner", pa, 409)  # nothing prepared / reviewed yet
+    sign("prepared", st)
+    sign("senior", st, 403)  # staff role too low
+    sign("partner", pa, 409)  # not reviewed yet
+    rev = sign("senior", se)
+    assert rev["data"]["level"] == "reviewed" and rev["data"]["user_id"] == se_id
+    assert rev["data"]["name"].startswith("senior ") and rev["author"] == rev["data"]["name"]
+    sign("partner", pa)
+    sign("eqr", pa, 409)  # same user, second column
     w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()
     assert w["summary"]["je_exceptions"] == 1 and w["summary"]["fraud_indications"] == 1
     assert w["entries"]["je_test"][0]["result"] == "Pengecualian"
-    assert w["entries"]["signoff"][0]["stale"] is False
+    assert [(e["ref"], e["stale"]) for e in w["entries"]["signoff"]] == [
+        ("partner", False), ("prepared", False), ("senior", False)
+    ]  # fmt: skip
 
     add("je_test", {"attributes": {k: "✓" for k in "ABCDE"}}, "SJ-0988")  # new version
     w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()
     assert w["entries"]["je_test"][0]["result"] == "Memuaskan"
-    assert w["entries"]["signoff"][0]["stale"] is True  # changed after sign-off
+    assert all(e["stale"] for e in w["entries"]["signoff"])  # changed after sign-off
+    sign("partner", pa, 409)  # approval needs fresh lower levels again
     hist = client.get(
         f"/engagements/{eid}/workpaper/history?kind=je_test&ref=SJ-0988", headers=H
     ).json()
@@ -540,6 +568,10 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert (
         wb["JE-6"]["D10"].value == "Indikasi" and wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
     )
+    je0 = wb["JE-0"]
+    assert je0["B38"].value.startswith("staff ") and "kedaluwarsa" in je0["B38"].value
+    assert je0["B41"].value.startswith("partner ") and je0["C41"].value
+    assert je0["B39"].value.startswith("senior ") and je0["B40"].value is None
 
 
 GL_NO_JOURNAL = (
@@ -960,6 +992,5 @@ def test_engagement_membership_scopes_access(client, bank_template):
 )
 def test_app_role_cannot_tamper(client, stmt):
     """The runtime role (client fixture enabled its login) is not the owner: no DDL, no delete."""
-    with psycopg.connect(APP_DB) as conn:
-        with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            conn.execute(stmt)
+    with psycopg.connect(APP_DB) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        conn.execute(stmt)

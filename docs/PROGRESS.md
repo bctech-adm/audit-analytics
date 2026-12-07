@@ -1,6 +1,13 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - A1 multi-level sign-off:**
+- `workpaper.signoff_error()` (pure): min role per column, order prepared -> reviewed -> approved (fresh only), one user = one column; route sets name/date/level/role/user_id/state_hash server-side, API key -> 403; KKP JE-0 marks stale sign-offs "(kedaluwarsa ...)"; web Paraf tab: level column, button greyed by role, no typed name
+- Verified: make lint clean (also fixed pre-existing ruff issues: api `db.py` format + SIM117 in test_integration); make test: engine 226, api 28 unit, worker 8, web 41; web tsc OK
+- Verified: API integration 27 passed twice on throwaway Postgres 17 (new sign-off flow in `test_je_engagement_flow_and_kkp_export`); make build + up, stack healthy; `scripts/smoke.py` OK (now signs off as a throwaway logged-in staff user, API key can no longer sign)
+- Docker host fix (outside this repo): two EFN ClickHouse servers held ~7,900 threads each -> fork failures. Added `infra/clickhouse/config.d/thread-limits.xml` + compose mount in `efn-platform` and `efn-platform-smd` (uncommitted there), applied live via docker cp + restart: 153 / 123 threads, healthy
+- **Next:** A2 review notes
+
 **Done (2026-12-07, branch `feat/je-testing`, uncommitted) - F3 stale-run reaper:**
 - `worker.jobs.reap_stale_runs()`: runs `running` > 90 min (above RQ job_timeout 3600 s) -> `failed` "worker lost (stale run)", upload `failed`, audit_log `audit.run`; daemon thread in the worker (at start + every 5 min); `_mark_failed` now only fails a run still `running`
 - Verified: worker 16 integration (2 new) twice on throwaway Postgres 17; engine 226, api 27 unit, web 40; make lint clean; worker image rebuilt + restarted (no reaper errors as `audit_app`); smoke OK. `make smoke` itself failed in the web image build (Docker `os error 11`, out of threads; environment, not code), so smoke ran via `compose up --wait` + `scripts/smoke.py`

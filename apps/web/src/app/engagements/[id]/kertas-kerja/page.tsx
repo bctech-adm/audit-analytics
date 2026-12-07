@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ErrorBox, StatTile, StatusLine } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { formatDate } from "@/lib/format";
-import { useMe } from "@/lib/me";
+import { ROLE_LABEL, useMe, type Me } from "@/lib/me";
 import { formatDay, formatInt, formatRp, formatRpShort } from "@/lib/je";
 import type {
   Attributes,
@@ -34,6 +34,7 @@ import {
   attributeResult,
   parseAmount,
   resultStatus,
+  roleCanSign,
 } from "@/lib/workpaper";
 
 type Tab = "je0" | "je4" | "je5" | "je6" | "paraf";
@@ -185,7 +186,7 @@ export default function WorkpaperPage() {
         />
       )}
       {tab === "je0" && <Je0 memo={memo} save={save} />}
-      {tab === "paraf" && <Signoff wp={d.wp} save={save} />}
+      {tab === "paraf" && <Signoff wp={d.wp} save={save} me={me} />}
     </div>
   );
 }
@@ -741,32 +742,37 @@ function Je0({ memo, save }: { memo: MemoData; save: SaveFn }) {
   );
 }
 
-function Signoff({ wp, save }: { wp: Workpaper; save: SaveFn }) {
+function Signoff({ wp, save, me }: { wp: Workpaper; save: SaveFn; me: Me | null }) {
   const byRole = Object.fromEntries(wp.entries.signoff.map((e) => [e.ref, e]));
-  const today = new Date().toISOString().slice(0, 10);
-  const [names, setNames] = useState<Record<string, string>>({});
   return (
     <section className="card space-y-3">
       <p className="muted text-sm">
         Paraf mengikat kondisi kertas kerja saat ini (hash <span className="mono">{wp.state_hash.slice(0, 12)}</span>, termasuk run
         uji jurnal terakhir). Jika ada isian yang berubah setelahnya, paraf ditandai kedaluwarsa dan perlu diulang.
       </p>
+      <p className="muted text-sm">
+        Urutan: disusun → direviu → disetujui; tiap tingkat butuh paraf tingkat sebelumnya yang masih berlaku. Satu orang
+        hanya satu kolom. Nama dan tanggal diisi otomatis dari akun yang login.
+      </p>
       <table className="tbl">
         <thead>
           <tr>
             <th>Peran</th>
+            <th>Tingkat</th>
             <th>Nama / paraf</th>
             <th>Tanggal</th>
             <th>Status</th>
-            <th>Paraf baru</th>
+            <th></th>
           </tr>
         </thead>
         <tbody>
           {SIGNOFF_ROLES.map((r) => {
             const e = byRole[r.key];
+            const allowed = roleCanSign(me?.role, r.minRole);
             return (
               <tr key={r.key}>
                 <td className="font-medium">{r.label}</td>
+                <td>{r.level}</td>
                 <td>{e?.data.name ?? <span className="muted">-</span>}</td>
                 <td>{e ? formatDay(e.data.date) : "-"}</td>
                 <td>
@@ -781,22 +787,13 @@ function Signoff({ wp, save }: { wp: Workpaper; save: SaveFn }) {
                   )}
                 </td>
                 <td className="whitespace-nowrap">
-                  <input
-                    className="input w-40"
-                    placeholder="Nama"
-                    value={names[r.key] ?? ""}
-                    onChange={(ev) => setNames((n) => ({ ...n, [r.key]: ev.target.value }))}
-                  />{" "}
                   <button
                     className="btn"
-                    disabled={!names[r.key]?.trim()}
-                    onClick={async () => {
-                      if (await save("signoff", r.key, { name: names[r.key].trim(), date: today })) {
-                        setNames((n) => ({ ...n, [r.key]: "" }));
-                      }
-                    }}
+                    disabled={!allowed}
+                    title={allowed ? undefined : `Butuh peran minimal ${ROLE_LABEL[r.minRole]}`}
+                    onClick={() => save("signoff", r.key, {})}
                   >
-                    Paraf
+                    {e && !e.stale && e.data.user_id === me?.id ? "Paraf ulang" : "Paraf"}
                   </button>
                 </td>
               </tr>

@@ -41,9 +41,7 @@ def connect_owner() -> psycopg.Connection:
 
 def set_app_role_password(conn: psycopg.Connection, password: str) -> None:
     """Enable login for the non-owner runtime role (migration 0008) with the env password."""
-    conn.execute(
-        sql.SQL("ALTER ROLE audit_app LOGIN PASSWORD {}").format(sql.Literal(password))
-    )
+    conn.execute(sql.SQL("ALTER ROLE audit_app LOGIN PASSWORD {}").format(sql.Literal(password)))
     conn.commit()
 
 

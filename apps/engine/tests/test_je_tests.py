@@ -268,7 +268,14 @@ def test_kkp_workbook_fills_workpaper_entries():
                 },
             }
         ],
-        "signoff": [{"ref": "manager", "data": {"name": "C. Hartono", "date": "2027-02-06"}}],
+        "signoff": [
+            {"ref": "manager", "data": {"name": "C. Hartono", "date": "2027-02-06"}},
+            {
+                "ref": "prepared",
+                "data": {"name": "A. Santoso", "date": "2027-02-01"},
+                "stale": True,
+            },
+        ],
     }
     wb = load_workbook(io.BytesIO(build_kkp_je(
         engagement={"client_name": "x", "period_start": None, "period_end": None,
@@ -285,6 +292,7 @@ def test_kkp_workbook_fills_workpaper_entries():
     assert (
         wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
         and wb["JE-0"]["B40"].value == "C. Hartono"
+        and wb["JE-0"]["B38"].value.startswith("A. Santoso (kedaluwarsa")
     )
     assert wb["JE-5"]["B4"].value == 4.85e9 and wb["JE-5"]["B12"].value == "TS-01"
     assert wb["JE-6"]["D9"].value == "Pisah batas" and wb["JE-6"]["F9"].value == 1.75e9

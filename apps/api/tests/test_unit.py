@@ -225,7 +225,9 @@ def test_workpaper_validation_and_result():
     with pytest.raises(ValueError):
         wp.validate_data("je_test", "", {})
     with pytest.raises(ValueError):
-        wp.validate_data("signoff", "boss", {"name": "x", "date": "2027-01-01"})
+        wp.validate_data("signoff", "boss", {})
+    with pytest.raises(ValueError):  # name/date are server-set, not typed
+        wp.validate_data("signoff", "manager", {"name": "x", "date": "2027-01-01"})
     with pytest.raises(ValueError):  # unknown field rejected (extra=forbid)
         wp.validate_data("finding", None, {"description": "x", "category": "Salah saji", "x": 1})
     with pytest.raises(ValueError):
@@ -266,3 +268,26 @@ def test_workpaper_current_summary_and_hash():
     assert h == wp.state_hash(wp.current(entries + [_e(6, "signoff", "senior", {})]), "run-1")
     assert h != wp.state_hash(wp.current(entries + [_e(7, "finding", "2", f)]), "run-1")
     assert h != wp.state_hash(cur, "run-2")
+
+
+def test_signoff_rules():
+    def so(ref, user, stale=False):
+        return {"ref": ref, "data": {"user_id": user}, "stale": stale}
+
+    err = wp.signoff_error
+    assert err("prepared", "staff", "u1", []) is None
+    assert err("prepared", "admin", "u1", [])[0] == 403  # admins never sign
+    assert err("senior", "staff", "u2", [so("prepared", "u1")])[0] == 403
+    assert err("partner", "manager", "u3", [])[0] == 403
+    # order: reviewed needs a fresh prepared, approved needs a fresh reviewed too
+    assert err("manager", "manager", "u2", [])[0] == 409
+    assert err("manager", "manager", "u2", [so("prepared", "u1", stale=True)])[0] == 409
+    assert err("manager", "manager", "u2", [so("prepared", "u1")]) is None
+    assert err("partner", "partner", "u3", [so("prepared", "u1")])[0] == 409
+    done = [so("prepared", "u1"), so("senior", "u2")]
+    assert err("partner", "partner", "u3", done) is None
+    # the preparer cannot also review/approve; re-signing the own slot is fine
+    assert err("partner", "partner", "u1", done)[0] == 409
+    assert err("prepared", "staff", "u1", done) is None
+    # a stale sign-off does not block its signer from another slot
+    assert err("manager", "manager", "u1", [so("prepared", "u9"), so("senior", "u1", True)]) is None

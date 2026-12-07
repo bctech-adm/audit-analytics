@@ -517,6 +517,9 @@ export interface FindingData {
 export interface SignoffData {
   name: string;
   date: string;
+  level?: "prepared" | "reviewed" | "approved";
+  role?: string;
+  user_id?: string;
   state_hash?: string;
 }
 

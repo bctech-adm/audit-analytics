@@ -229,7 +229,16 @@ def smoke_je() -> None:
     wp("je_test", "GJ-1010", {"attributes": {"A": "✗", "B": "✗", "C": "✗", "D": "N/A", "E": "✗"}})
     wp("finding", None, {"journal_ref": "GJ-1010", "description": "Jurnal tanpa dokumen oleh itadmin",
                          "category": "Indikasi kecurangan", "misstatement": 200_000_000})  # fmt: skip
-    wp("signoff", "prepared", {"name": "Smoke", "date": "2027-02-02"})
+    # sign-off needs a logged-in user (A1): throwaway staff user on the team, then sign "prepared"
+    email = f"smoke-{int(time.time())}@demo.local"
+    _, u = call("POST", "/users", {"email": email, "name": "Smoke Staff", "role": "staff",
+                                   "password": "smoke-12345"})  # fmt: skip
+    call("PUT", f"/engagements/{eng['id']}/members", {"user_ids": [u["id"]]})
+    _, tok = call("POST", "/auth/login", {"email": email, "password": "smoke-12345"})
+    st, so = call("POST", f"/engagements/{eng['id']}/workpaper",
+                  {"kind": "signoff", "ref": "prepared", "data": {}},
+                  headers={"Authorization": f"Bearer {tok['token']}"})  # fmt: skip
+    check(st == 201 and so["data"]["name"] == "Smoke Staff", "sign-off by logged-in staff user")
     _, w = call("GET", f"/engagements/{eng['id']}/workpaper")
     check(w["summary"]["je_exceptions"] == 1 and w["summary"]["fraud_indications"] == 1,
           "workpaper summary: 1 exception, 1 fraud indication")  # fmt: skip
