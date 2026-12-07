@@ -22,7 +22,7 @@ def connect_with_retry(timeout_s: float = DB_CONNECT_TIMEOUT_S) -> psycopg.Conne
     deadline = time.monotonic() + timeout_s
     while True:
         try:
-            return db.connect()
+            return db.connect_owner()
         except psycopg.OperationalError:
             if time.monotonic() >= deadline:
                 raise
@@ -36,6 +36,8 @@ async def lifespan(_app: FastAPI):
         applied = db.migrate(conn)
         if applied:
             log.info("applied migrations: %s", applied)
+        if os.environ.get("APP_DB_PASSWORD"):
+            db.set_app_role_password(conn, os.environ["APP_DB_PASSWORD"])
         db.seed(conn, os.environ.get("SEED_API_KEY", "dev-api-key"))
         db.seed_admin(
             conn,

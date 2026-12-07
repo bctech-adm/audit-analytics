@@ -3,7 +3,10 @@ name: "audit-analytics"
 # Config comes from .env (optional; copy .env.example). Defaults below make a
 # fresh clone runnable locally. `environment:` wins over env_file, so service
 # URLs always point at the compose services.
-x-db-url: &db-url postgresql://${POSTGRES_USER:-audit}:${POSTGRES_PASSWORD:-audit}@db:5432/${POSTGRES_DB:-audit}
+# api/worker run as the non-owner role `audit_app` (migration 0008) so they cannot disable
+# the append-only triggers; only the api's startup (migrations + seeds) uses the owner.
+x-owner-db-url: &owner-db-url postgresql://${POSTGRES_USER:-audit}:${POSTGRES_PASSWORD:-audit}@db:5432/${POSTGRES_DB:-audit}
+x-db-url: &db-url postgresql://audit_app:${APP_DB_PASSWORD:-audit_app}@db:5432/${POSTGRES_DB:-audit}
 
 services:
   api:
@@ -14,6 +17,8 @@ services:
     env_file: [{ path: .env, required: false }]
     environment:
       DATABASE_URL: *db-url
+      MIGRATION_DATABASE_URL: *owner-db-url
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-audit_app}
       REDIS_URL: redis://redis:6379/0
       UPLOAD_DIR: /data/uploads
       SEED_API_KEY: ${SEED_API_KEY:-dev-api-key}

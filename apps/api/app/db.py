@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -30,6 +31,20 @@ def db_dir() -> Path:
 
 def connect() -> psycopg.Connection:
     return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row)
+
+
+def connect_owner() -> psycopg.Connection:
+    """Schema owner, used only at startup for migrations + seeds. Falls back to DATABASE_URL."""
+    url = os.environ.get("MIGRATION_DATABASE_URL") or os.environ["DATABASE_URL"]
+    return psycopg.connect(url, row_factory=dict_row)
+
+
+def set_app_role_password(conn: psycopg.Connection, password: str) -> None:
+    """Enable login for the non-owner runtime role (migration 0008) with the env password."""
+    conn.execute(
+        sql.SQL("ALTER ROLE audit_app LOGIN PASSWORD {}").format(sql.Literal(password))
+    )
+    conn.commit()
 
 
 def hash_api_key(key: str) -> str:

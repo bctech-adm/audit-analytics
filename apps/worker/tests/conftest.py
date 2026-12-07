@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 
 MIGRATIONS = Path(__file__).resolve().parents[3] / "db" / "migrations"
 _MIGRATION_LOCK = 727_001  # any constant; serializes concurrent test sessions
+APP_DB_PASSWORD = "it-app-pass"
 
 
 def _migrate(conn: psycopg.Connection) -> None:
@@ -39,11 +40,16 @@ def test_db_url() -> str:
         pytest.skip("TEST_DATABASE_URL not set")
     with psycopg.connect(url, row_factory=dict_row, autocommit=True) as conn:
         _migrate(conn)
+        conn.execute(f"ALTER ROLE audit_app LOGIN PASSWORD '{APP_DB_PASSWORD}'")
     return url
 
 
 @pytest.fixture
 def conn(test_db_url, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", test_db_url)
+    # fixtures insert as the owner; the job under test runs as the non-owner role (migration 0008)
+    app_url = psycopg.conninfo.make_conninfo(
+        test_db_url, user="audit_app", password=APP_DB_PASSWORD
+    )
+    monkeypatch.setenv("DATABASE_URL", app_url)
     with psycopg.connect(test_db_url, row_factory=dict_row, autocommit=True) as c:
         yield c

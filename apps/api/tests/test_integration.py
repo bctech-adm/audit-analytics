@@ -22,6 +22,13 @@ from app.routes.engagements import screening_params
 TEST_DB = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not TEST_DB, reason="TEST_DATABASE_URL not set")
 
+APP_DB_PASSWORD = "it-app-pass"
+APP_DB = (
+    psycopg.conninfo.make_conninfo(TEST_DB, user="audit_app", password=APP_DB_PASSWORD)
+    if TEST_DB
+    else None
+)
+
 KEY = "it-api-key"
 H = {"X-API-Key": KEY}
 ADMIN_EMAIL = "it-admin@demo.local"
@@ -76,7 +83,10 @@ RULES = [
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
     mp = pytest.MonkeyPatch()
-    mp.setenv("DATABASE_URL", TEST_DB)
+    # startup migrates as the owner, every request then runs as the non-owner role
+    mp.setenv("MIGRATION_DATABASE_URL", TEST_DB)
+    mp.setenv("APP_DB_PASSWORD", APP_DB_PASSWORD)
+    mp.setenv("DATABASE_URL", APP_DB)
     mp.setenv("SEED_API_KEY", KEY)
     mp.setenv("SEED_ADMIN_EMAIL", ADMIN_EMAIL)
     mp.setenv("SEED_ADMIN_PASSWORD", ADMIN_PASSWORD)
@@ -934,3 +944,22 @@ def test_engagement_membership_scopes_access(client, bank_template):
     assert len(rows) == 1 and rows[0]["removed_at"] is not None
     directory = client.get("/users/directory", headers=b).json()
     assert b_id in [u["id"] for u in directory] and "email" not in directory[0]
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "ALTER TABLE raw_rows DISABLE TRIGGER ALL",
+        "ALTER TABLE audit_log DISABLE TRIGGER ALL",
+        "TRUNCATE audit_log",
+        "DELETE FROM uploads",
+        "UPDATE templates SET name = name",
+        "DROP TRIGGER IF EXISTS raw_rows_append_only ON raw_rows",
+        "INSERT INTO schema_migrations (name) VALUES ('9999_fake.sql')",
+    ],
+)
+def test_app_role_cannot_tamper(client, stmt):
+    """The runtime role (client fixture enabled its login) is not the owner: no DDL, no delete."""
+    with psycopg.connect(APP_DB) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(stmt)
