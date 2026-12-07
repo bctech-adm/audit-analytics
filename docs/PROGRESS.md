@@ -1,12 +1,17 @@
 # Progress
 
 ## Current
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - A2 review notes:**
+- `wp_entries kind=review_note` (migration 0009 widens the kind check); `workpaper.review_note_error()` / `open_notes()` (pure); route numbers new notes, pins `target_ref` + `opened_by` on replies, API key -> 403; approved sign-off -> 409 while notes are not closed; notes excluded from `state_hash`; GET workpaper returns `thread` + `summary.notes_open`
+- Web: notes panel under every KKP tab (thread, Jawab / Kembalikan / Tutup / Buka ulang), "Catatan reviu terbuka" list above the tabs, count on the engagement dashboard
+- Verified: make lint clean; make test: engine 226, api 29 unit, worker 8, web 42; tsc OK; API integration 27 passed (3 runs) on throwaway Postgres 17 incl. approve-with-open-note 409 -> close -> approve; make build + up, 0009 applied on the existing volume, `scripts/smoke.py` OK, web 200
+- **Next:** B1 TB -> FS grouping (ROADMAP batch 3; A3 tick marks sits in batch 6)
+
 **Done (2026-12-07, branch `feat/je-testing`, uncommitted) - A1 multi-level sign-off:**
 - `workpaper.signoff_error()` (pure): min role per column, order prepared -> reviewed -> approved (fresh only), one user = one column; route sets name/date/level/role/user_id/state_hash server-side, API key -> 403; KKP JE-0 marks stale sign-offs "(kedaluwarsa ...)"; web Paraf tab: level column, button greyed by role, no typed name
 - Verified: make lint clean (also fixed pre-existing ruff issues: api `db.py` format + SIM117 in test_integration); make test: engine 226, api 28 unit, worker 8, web 41; web tsc OK
 - Verified: API integration 27 passed twice on throwaway Postgres 17 (new sign-off flow in `test_je_engagement_flow_and_kkp_export`); make build + up, stack healthy; `scripts/smoke.py` OK (now signs off as a throwaway logged-in staff user, API key can no longer sign)
 - Docker host fix (outside this repo): two EFN ClickHouse servers held ~7,900 threads each -> fork failures. Added `infra/clickhouse/config.d/thread-limits.xml` + compose mount in `efn-platform` and `efn-platform-smd` (uncommitted there), applied live via docker cp + restart: 153 / 123 threads, healthy
-- **Next:** A2 review notes
 
 **Done (2026-12-07, branch `feat/je-testing`, uncommitted) - F3 stale-run reaper:**
 - `worker.jobs.reap_stale_runs()`: runs `running` > 90 min (above RQ job_timeout 3600 s) -> `failed` "worker lost (stale run)", upload `failed`, audit_log `audit.run`; daemon thread in the worker (at start + every 5 min); `_mark_failed` now only fails a run still `running`

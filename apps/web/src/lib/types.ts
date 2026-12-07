@@ -454,7 +454,7 @@ export interface RollforwardRow {
 
 export type Tick = "✓" | "✗" | "N/A" | null;
 export type Attributes = Partial<Record<"A" | "B" | "C" | "D" | "E", Tick>>;
-export type WpKind = "memo" | "je_test" | "topside" | "finding" | "signoff";
+export type WpKind = "memo" | "je_test" | "topside" | "finding" | "signoff" | "review_note";
 
 export interface WpEntry<T = Record<string, unknown>> {
   id: number;
@@ -465,6 +465,7 @@ export interface WpEntry<T = Record<string, unknown>> {
   created_at: string;
   result?: string;
   stale?: boolean;
+  thread?: WpEntry<T>[];
 }
 
 export interface MemoData {
@@ -523,6 +524,15 @@ export interface SignoffData {
   state_hash?: string;
 }
 
+export type NoteTarget = "je0" | "je4" | "je5" | "je6" | "paraf";
+
+export interface ReviewNoteData {
+  target_ref: NoteTarget;
+  text: string;
+  status: "open" | "answered" | "closed";
+  opened_by?: string;
+}
+
 export interface WorkpaperSummary {
   je_tested: number;
   je_tested_value: number;
@@ -534,6 +544,7 @@ export interface WorkpaperSummary {
   findings_open: number;
   misstatement_total: number;
   fraud_indications: number;
+  notes_open: number;
 }
 
 export interface Workpaper {
@@ -543,6 +554,7 @@ export interface Workpaper {
     topside: WpEntry<TopsideData>[];
     finding: WpEntry<FindingData>[];
     signoff: WpEntry<SignoffData>[];
+    review_note: WpEntry<ReviewNoteData>[];
   };
   summary: WorkpaperSummary;
   state_hash: string;

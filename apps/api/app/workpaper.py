@@ -96,12 +96,21 @@ class SignoffData(_Base):
     """Client sends nothing; name, date, level, user and state hash are set by the server."""
 
 
+class ReviewNoteData(_Base):
+    """One message in a review-note thread; each reply is a new version of the same ref."""
+
+    target_ref: Literal["je0", "je4", "je5", "je6", "paraf"]  # KKP tab the note points at
+    text: str = Field(min_length=1)
+    status: Literal["open", "answered", "closed"] = "open"
+
+
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
     "je_test": JeTestData,
     "topside": TopsideData,
     "finding": FindingData,
     "signoff": SignoffData,
+    "review_note": ReviewNoteData,
 }
 
 
@@ -144,25 +153,53 @@ def _ref_key(ref: str):
     return (0, int(ref), "") if ref.isdigit() else (1, 0, ref)
 
 
-def next_finding_ref(entries: list[dict]) -> str:
-    nums = [int(e["ref"]) for e in entries if e["kind"] == "finding" and e["ref"].isdigit()]
+def next_ref(entries: list[dict], kind: str) -> str:
+    """Next sequential number for auto-numbered kinds (finding, review_note)."""
+    nums = [int(e["ref"]) for e in entries if e["kind"] == kind and e["ref"].isdigit()]
     return str(max(nums, default=0) + 1)
+
+
+def review_note_error(
+    prev: dict | None, status: str, role: str | None, user_id: str
+) -> tuple[int, str] | None:
+    """(HTTP status, reason) why this user may not post this note version; None = allowed.
+
+    `prev`: current version of the note (None = new note). Closing or reopening a note is
+    the reviewer's call: only the user who opened it, or a manager/partner.
+    """
+    if prev is None:
+        return None if status == "open" else (400, "catatan baru harus berstatus open")
+    was = prev["data"]["status"]
+    if "closed" in (was, status):
+        reviewer = prev["data"].get("opened_by") == user_id or ROLE_RANK.get(role or "", 0) >= 3
+        if not reviewer:
+            return (
+                403,
+                "hanya pembuka catatan atau manajer/partner yang boleh menutup/membuka ulang",
+            )
+    return None
 
 
 def state_hash(cur: dict[str, list[dict]], run_id) -> str:
     """Fingerprint of the working paper a reviewer signs: current entry versions + the run."""
-    items = sorted((k, e["ref"], e["id"]) for k, es in cur.items() if k != "signoff" for e in es)
+    items = sorted(
+        (k, e["ref"], e["id"])
+        for k, es in cur.items()
+        if k not in ("signoff", "review_note")  # notes discuss the paper, they do not change it
+        for e in es
+    )
     payload = json.dumps({"run_id": str(run_id) if run_id else None, "entries": items})
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def signoff_error(
-    slot: str, role: str | None, user_id: str, signoffs: list[dict]
+    slot: str, role: str | None, user_id: str, signoffs: list[dict], open_notes: int = 0
 ) -> tuple[int, str] | None:
     """(HTTP status, reason) why this user may not sign `slot` now; None = allowed.
 
     `signoffs`: current sign-off entries with `stale` set. Only fresh ones count: a stale
-    sign-off no longer vouches for the paper.
+    sign-off no longer vouches for the paper. `open_notes`: review notes not yet closed;
+    approval is refused while any exist.
     """
     level, min_role = SIGNOFF_SLOTS[slot]
     if ROLE_RANK.get(role or "", 0) < ROLE_RANK[min_role]:
@@ -174,7 +211,13 @@ def signoff_error(
     missing = [lv for lv in LEVEL_NEEDS[level] if lv not in have]
     if missing:
         return 409, f"paraf {slot} butuh paraf {', '.join(missing)} yang berlaku lebih dulu"
+    if level == "approved" and open_notes:
+        return 409, f"masih ada {open_notes} catatan reviu yang belum ditutup"
     return None
+
+
+def open_notes(cur: dict[str, list[dict]]) -> int:
+    return sum(e["data"]["status"] != "closed" for e in cur["review_note"])
 
 
 def summary(cur: dict[str, list[dict]]) -> dict:
@@ -196,4 +239,5 @@ def summary(cur: dict[str, list[dict]]) -> dict:
         "findings_open": sum(e["data"]["status"] == "Terbuka" for e in finds),
         "misstatement_total": round(sum(e["data"].get("misstatement") or 0 for e in finds), 2),
         "fraud_indications": sum(e["data"]["category"] == "Indikasi kecurangan" for e in finds),
+        "notes_open": open_notes(cur),
     }

@@ -263,7 +263,7 @@ def test_workpaper_current_summary_and_hash():
         1,
     )
     assert s["misstatement_total"] == 400.0 and s["je_tested_value"] == 10
-    assert wp.next_finding_ref(entries) == "11"
+    assert wp.next_ref(entries, "finding") == "11"
     h = wp.state_hash(cur, "run-1")
     assert h == wp.state_hash(wp.current(entries + [_e(6, "signoff", "senior", {})]), "run-1")
     assert h != wp.state_hash(wp.current(entries + [_e(7, "finding", "2", f)]), "run-1")
@@ -291,3 +291,31 @@ def test_signoff_rules():
     assert err("prepared", "staff", "u1", done) is None
     # a stale sign-off does not block its signer from another slot
     assert err("manager", "manager", "u1", [so("prepared", "u9"), so("senior", "u1", True)]) is None
+    # approval is refused while review notes are open; lower levels are not
+    assert err("partner", "partner", "u3", done, open_notes=1)[0] == 409
+    assert err("senior", "senior", "u2", [so("prepared", "u1")], open_notes=1) is None
+
+
+def test_review_note_rules():
+    def note(status, opened_by="rev"):
+        return {"data": {"status": status, "opened_by": opened_by}}
+
+    err = wp.review_note_error
+    assert err(None, "open", "staff", "u1") is None
+    assert err(None, "closed", "partner", "u1")[0] == 400  # a new note starts open
+    assert err(note("open"), "answered", "staff", "prep") is None  # anyone may answer
+    # closing / reopening / writing on a closed note: opener or manager+ only
+    assert err(note("answered"), "closed", "staff", "prep")[0] == 403
+    assert err(note("answered"), "closed", "senior", "rev") is None
+    assert err(note("answered"), "closed", "manager", "other") is None
+    assert err(note("closed"), "open", "senior", "prep")[0] == 403
+    assert err(note("closed"), "closed", "staff", "prep")[0] == 403
+    assert err(note("closed"), "open", "partner", "x") is None
+    cur = {"review_note": [{"data": {"status": s}} for s in ("open", "answered", "closed")]}
+    assert wp.open_notes(cur) == 2
+    data = {"target_ref": "je4", "text": "Lampirkan faktur", "status": "open"}
+    assert wp.validate_data("review_note", None, data) == data
+    with pytest.raises(ValueError):
+        wp.validate_data("review_note", None, {**data, "target_ref": "xx"})
+    with pytest.raises(ValueError):
+        wp.validate_data("review_note", None, {**data, "text": ""})

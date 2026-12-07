@@ -821,6 +821,7 @@ function WorkpaperProgress({ engagementId, wp, prio }: { engagementId: string; w
         <StatusLine status={signed.length === 0 ? "none" : stale ? "warning" : "good"}>
           {signed.length} paraf{stale ? ` (${stale} kedaluwarsa)` : ""}
         </StatusLine>
+        <StatusLine status={s.notes_open ? "warning" : "good"}>{s.notes_open} catatan reviu terbuka</StatusLine>
       </div>
     </section>
   );

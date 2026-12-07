@@ -1,4 +1,5 @@
-"""Working paper per engagement: JE-0 memo, JE-4/JE-5 attribute tests, JE-6 findings, sign-offs.
+"""Working paper per engagement: JE-0 memo, JE-4/JE-5 attribute tests, JE-6 findings, sign-offs,
+review notes.
 
 Insert-only versions (table wp_entries); every write is also logged in audit_log.
 """
@@ -25,7 +26,7 @@ SNAPSHOT_KEYS = ("posting_date", "debit_accounts", "credit_accounts", "criteria"
 
 
 class EntryIn(BaseModel):
-    kind: Literal["memo", "je_test", "topside", "finding", "signoff"]
+    kind: Literal["memo", "je_test", "topside", "finding", "signoff", "review_note"]
     ref: str | None = None
     data: dict
     author: str | None = None  # ignored for logged-in users (their name is used)
@@ -60,13 +61,18 @@ def journal_snapshot(conn: psycopg.Connection, run_id, journal_no: str) -> dict:
 
 
 def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
-    cur = workpaper.current(load_entries(conn, engagement_id))
+    entries = load_entries(conn, engagement_id)
+    cur = workpaper.current(entries)
     run_id = latest_gl_run_id(conn, tenant_id, engagement_id)
     h = workpaper.state_hash(cur, run_id)
     for e in cur["je_test"] + cur["topside"]:
         e["result"] = workpaper.attribute_result(e["data"]["attributes"])
     for e in cur["signoff"]:
         e["stale"] = e["data"].get("state_hash") != h
+    for e in cur["review_note"]:  # the thread: every version, oldest first
+        e["thread"] = [
+            dict(v) for v in entries if v["kind"] == "review_note" and v["ref"] == e["ref"]
+        ]
     return {
         "entries": cur,
         "summary": workpaper.summary(cur),
@@ -110,7 +116,27 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
         if body.kind == "memo":
             ref = "je0"
         elif body.kind == "finding" and not ref:
-            ref = workpaper.next_finding_ref(entries)
+            ref = workpaper.next_ref(entries, "finding")
+        if body.kind == "review_note":
+            if not tenant.user_id:
+                raise HTTPException(
+                    status_code=403, detail="catatan reviu hanya oleh pengguna login"
+                )
+            prev = workpaper.current(entries)["review_note"]
+            prev = next((e for e in prev if e["ref"] == ref), None) if ref else None
+            if ref and not prev:
+                raise HTTPException(status_code=404, detail=f"catatan reviu {ref} tidak ada")
+            err = workpaper.review_note_error(
+                prev, data["status"], tenant.role, str(tenant.user_id)
+            )
+            if err:
+                raise HTTPException(status_code=err[0], detail=err[1])
+            if prev:  # a reply stays on the note's target and keeps who opened it
+                data["target_ref"] = prev["data"]["target_ref"]
+                data["opened_by"] = prev["data"]["opened_by"]
+            else:
+                ref = workpaper.next_ref(entries, "review_note")
+                data["opened_by"] = str(tenant.user_id)
         if body.kind == "je_test":
             run_id = latest_gl_run_id(conn, tenant.id, engagement_id)
             if not run_id:
@@ -123,7 +149,9 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
             h = workpaper.state_hash(cur, latest_gl_run_id(conn, tenant.id, engagement_id))
             for e in cur["signoff"]:
                 e["stale"] = e["data"].get("state_hash") != h
-            err = workpaper.signoff_error(ref, tenant.role, str(tenant.user_id), cur["signoff"])
+            err = workpaper.signoff_error(
+                ref, tenant.role, str(tenant.user_id), cur["signoff"], workpaper.open_notes(cur)
+            )
             if err:
                 raise HTTPException(status_code=err[0], detail=err[1])
             data = {

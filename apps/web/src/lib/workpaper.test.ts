@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attributeResult, parseAmount, resultStatus, roleCanSign } from "./workpaper";
+import { attributeResult, canCloseNote, parseAmount, resultStatus, roleCanSign } from "./workpaper";
 
 describe("attributeResult", () => {
   it("mirrors the KKP formula", () => {
@@ -28,5 +28,14 @@ describe("roleCanSign", () => {
     expect(roleCanSign("manager", "partner")).toBe(false);
     expect(roleCanSign("admin", "staff")).toBe(false);
     expect(roleCanSign(undefined, "staff")).toBe(false);
+  });
+});
+
+describe("canCloseNote", () => {
+  it("allows the opener or a manager/partner", () => {
+    expect(canCloseNote("u1", { id: "u1", role: "senior" })).toBe(true);
+    expect(canCloseNote("u1", { id: "u2", role: "staff" })).toBe(false);
+    expect(canCloseNote("u1", { id: "u2", role: "manager" })).toBe(true);
+    expect(canCloseNote("u1", null)).toBe(false);
   });
 });

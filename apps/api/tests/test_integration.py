@@ -538,6 +538,29 @@ def test_je_engagement_flow_and_kkp_export(client):
     rev = sign("senior", se)
     assert rev["data"]["level"] == "reviewed" and rev["data"]["user_id"] == se_id
     assert rev["data"]["name"].startswith("senior ") and rev["author"] == rev["data"]["name"]
+
+    # --- A2: review notes block approval until closed; replies form the thread ---
+    def note(who, data, ref=None, status=201):
+        r = client.post(f"/engagements/{eid}/workpaper", headers=who,
+                        json={"kind": "review_note", "ref": ref, "data": data})  # fmt: skip
+        assert r.status_code == status, r.text
+        return r.json()
+
+    add("review_note", {"target_ref": "je4", "text": "x"}, status=403)  # API key cannot
+    n = note(se, {"target_ref": "je4", "text": "Lampirkan faktur SJ-0988"})
+    assert n["ref"] == "1" and n["data"]["opened_by"] == se_id
+    note(st, {"target_ref": "je4", "text": "x"}, ref="9", status=404)
+    sign("partner", pa, 409)  # open note
+    note(st, {"target_ref": "je0", "text": "Faktur dilampirkan", "status": "answered"}, ref="1")
+    note(st, {"target_ref": "je4", "text": "Selesai", "status": "closed"}, ref="1", status=403)
+    sign("partner", pa, 409)  # answered is not closed
+    note(se, {"target_ref": "je4", "text": "OK", "status": "closed"}, ref="1")
+    w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()
+    (rn,) = w["entries"]["review_note"]
+    assert rn["data"]["status"] == "closed" and rn["data"]["target_ref"] == "je4"
+    assert [v["data"]["status"] for v in rn["thread"]] == ["open", "answered", "closed"]
+    assert w["summary"]["notes_open"] == 0
+    assert not any(e["stale"] for e in w["entries"]["signoff"])  # notes do not stale sign-offs
     sign("partner", pa)
     sign("eqr", pa, 409)  # same user, second column
     w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()

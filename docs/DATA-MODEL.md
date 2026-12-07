@@ -34,4 +34,4 @@ PostgreSQL 17. Source of truth: `db/migrations/*.sql` (plain SQL, applied in fil
 See `API.md` → "Stored row format".
 
 ## Audit-log actions
-`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `report.export` (sha256 of the generated workbook), `workpaper.memo|je_test|topside|finding|signoff`, `auth.login|logout`, `engagement.members`, `user.seed|create|update|password`.
+`template.seed`, `template.create`, `upload.create`, `mapping.confirm`, `validation.run`, `ingest`, `audit.enqueue`, `audit.test`, `audit.run`, `engagement.create`, `engagement.update`, `report.export` (sha256 of the generated workbook), `workpaper.memo|je_test|topside|finding|signoff|review_note`, `auth.login|logout`, `engagement.members`, `user.seed|create|update|password`.

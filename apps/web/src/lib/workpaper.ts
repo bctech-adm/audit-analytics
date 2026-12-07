@@ -20,6 +20,10 @@ export const SIGNOFF_ROLES: { key: string; label: string; level: string; minRole
 const ROLE_RANK: Record<string, number> = { staff: 1, senior: 2, manager: 3, partner: 4 };
 export const roleCanSign = (role: string | undefined, minRole: string) =>
   (ROLE_RANK[role ?? ""] ?? 0) >= ROLE_RANK[minRole];
+export const NOTE_STATUS: Record<string, string> = { open: "Terbuka", answered: "Dijawab", closed: "Ditutup" };
+/** Mirrors api review_note_error: closing/reopening is for the note's opener or a manager/partner. */
+export const canCloseNote = (openedBy: string | undefined, me: { id: string; role: string } | null) =>
+  !!me && (openedBy === me.id || roleCanSign(me.role, "manager"));
 export const TOPSIDE_TYPES = ["Penyesuaian akhir periode", "Top-side", "Reklasifikasi", "Eliminasi konsolidasi"];
 export const CATEGORIES = ["Salah saji", "Defisiensi pengendalian", "Indikasi kecurangan", "Lainnya"];
 export const CHANNELS = [

@@ -1,7 +1,7 @@
 "use client";
 
 // Working paper (KKP Uji Jurnal): JE-0 memo, JE-4 attribute tests, JE-5 top-side, JE-6 findings,
-// sign-off. Every save is a new insert-only version on the server (history kept, audit-logged).
+// sign-off, review notes. Every save is a new insert-only version on the server (history kept, audit-logged).
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -18,7 +18,9 @@ import type {
   JeTestData,
   JournalHit,
   MemoData,
+  NoteTarget,
   Overview,
+  ReviewNoteData,
   TopsideData,
   Workpaper,
   WpEntry,
@@ -28,16 +30,18 @@ import {
   ATTRS,
   CATEGORIES,
   CHANNELS,
+  NOTE_STATUS,
   SIGNOFF_ROLES,
   TICKS,
   TOPSIDE_TYPES,
   attributeResult,
+  canCloseNote,
   parseAmount,
   resultStatus,
   roleCanSign,
 } from "@/lib/workpaper";
 
-type Tab = "je0" | "je4" | "je5" | "je6" | "paraf";
+type Tab = NoteTarget;
 const TABS: { key: Tab; label: string }[] = [
   { key: "je4", label: "JE-4 Uji jurnal terpilih" },
   { key: "je5", label: "JE-5 Top-side & konsolidasi" },
@@ -110,6 +114,8 @@ export default function WorkpaperPage() {
   }
   const s = d.wp.summary;
   const memo = d.wp.entries.memo[0]?.data ?? {};
+  const notes = d.wp.entries.review_note;
+  const openNotes = notes.filter((n) => n.data.status !== "closed");
 
   return (
     <div className="space-y-5">
@@ -151,6 +157,25 @@ export default function WorkpaperPage() {
         />
       </section>
 
+      {openNotes.length > 0 && (
+        <section className="card space-y-2">
+          <h2 className="h2 mb-0">Catatan reviu terbuka ({openNotes.length})</h2>
+          <p className="muted text-sm">Persetujuan partner/EQR ditolak selama masih ada catatan yang belum ditutup.</p>
+          <ul className="space-y-1 text-sm">
+            {openNotes.map((n) => (
+              <li key={n.ref}>
+                <button className="underline" onClick={() => setTab(n.data.target_ref)}>
+                  RN-{n.ref} · {TABS.find((t) => t.key === n.data.target_ref)?.label}
+                </button>{" "}
+                <span className="muted">
+                  {NOTE_STATUS[n.data.status]} · {n.thread?.[0]?.data.text ?? n.data.text}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <nav className="flex flex-wrap gap-1 border-b border-black/10 dark:border-white/15">
         {TABS.map((t) => (
           <button
@@ -187,6 +212,7 @@ export default function WorkpaperPage() {
       )}
       {tab === "je0" && <Je0 memo={memo} save={save} />}
       {tab === "paraf" && <Signoff wp={d.wp} save={save} me={me} />}
+      <Notes key={tab} target={tab} notes={notes.filter((n) => n.data.target_ref === tab)} save={save} me={me} />
     </div>
   );
 }
@@ -802,5 +828,95 @@ function Signoff({ wp, save, me }: { wp: Workpaper; save: SaveFn; me: Me | null 
         </tbody>
       </table>
     </section>
+  );
+}
+
+function Notes({
+  target,
+  notes,
+  save,
+  me,
+}: {
+  target: NoteTarget;
+  notes: WpEntry<ReviewNoteData>[];
+  save: SaveFn;
+  me: Me | null;
+}) {
+  const [text, setText] = useState("");
+  async function add() {
+    if (await save("review_note", null, { target_ref: target, text: text.trim(), status: "open" })) setText("");
+  }
+  return (
+    <section className="card space-y-3">
+      <h2 className="h2 mb-0">Catatan reviu tab ini</h2>
+      {notes.length === 0 && <p className="muted text-sm">Belum ada catatan.</p>}
+      {notes.map((n) => (
+        <Note key={n.ref} note={n} save={save} me={me} />
+      ))}
+      <div className="flex flex-wrap items-end gap-2">
+        <textarea
+          className="input min-h-16 flex-1"
+          placeholder="Catatan baru untuk penyusun…"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button className="btn" disabled={!me || !text.trim()} onClick={add}>
+          Tambah catatan
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Note({ note, save, me }: { note: WpEntry<ReviewNoteData>; save: SaveFn; me: Me | null }) {
+  const [text, setText] = useState("");
+  const st = note.data.status;
+  const reviewer = canCloseNote(note.data.opened_by, me);
+  async function post(status: ReviewNoteData["status"], fallback: string) {
+    const data = { target_ref: note.data.target_ref, text: text.trim() || fallback, status };
+    if (await save("review_note", note.ref, data)) setText("");
+  }
+  return (
+    <div className="space-y-2 rounded border border-black/10 p-3 dark:border-white/15">
+      <StatusLine status={st === "closed" ? "good" : st === "answered" ? "warning" : "critical"}>
+        RN-{note.ref} · {NOTE_STATUS[st]}
+      </StatusLine>
+      <ol className="space-y-1 text-sm">
+        {(note.thread ?? [note]).map((v) => (
+          <li key={v.id}>
+            <span className="font-medium">{v.author}</span>{" "}
+            <span className="muted">
+              {formatDate(v.created_at)} · {NOTE_STATUS[v.data.status]}
+            </span>
+            <div className="whitespace-pre-wrap">{v.data.text}</div>
+          </li>
+        ))}
+      </ol>
+      {me && (st !== "closed" || reviewer) && (
+        <div className="flex flex-wrap items-end gap-2">
+          <input className="input flex-1" placeholder="Tanggapan…" value={text} onChange={(e) => setText(e.target.value)} />
+          {st !== "closed" && (
+            <button className="btn" disabled={!text.trim()} onClick={() => post("answered", "")}>
+              Jawab
+            </button>
+          )}
+          {st === "answered" && reviewer && (
+            <button className="btn" disabled={!text.trim()} onClick={() => post("open", "")}>
+              Kembalikan
+            </button>
+          )}
+          {st !== "closed" && reviewer && (
+            <button className="btn" onClick={() => post("closed", "Ditutup")}>
+              Tutup
+            </button>
+          )}
+          {st === "closed" && reviewer && (
+            <button className="btn" onClick={() => post("open", "Dibuka ulang")}>
+              Buka ulang
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
