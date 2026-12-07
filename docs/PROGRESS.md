@@ -1,7 +1,15 @@
 # Progress
 
 ## Current
-**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - A2 review notes:**
+**Done (2026-12-07, branch `feat/je-testing`, uncommitted) - B1 TB -> FS grouping:**
+- Engine `mapping/fs_lines.py`: fixed SAK chart `sak-1` (31 lines in 6 sections, frozen), `suggest_fs_line(name, category)` = category default + keyword refinement within the category, `check_fs_map()`
+- Migration 0010 `engagements.fs_grouping` `{fs_line_set, fs_map}`; `/account-map` GET adds TB accounts without GL activity, `fs_suggestion` (confirmed -> previous engagement of the client -> dictionary; confidence = category's) + `fs_lines`; PUT takes optional `fs_map` (omitted = unchanged, bad line -> 400), logged in `account_map.confirm` (`fs_map`, TB dataset SHA-256, per-account `fs.decisions`); PATCH cannot set it
+- Web Akun page: "Pos laporan keuangan" column, one-click accept of high-confidence categories + lines, coverage line
+- Verified: make lint clean; make test: engine 266, api 29 unit, worker 8, web 43; tsc OK; API integration 28 passed twice + worker 16 on throwaway Postgres 17 (new `test_fs_lines_suggest_confirm_and_reuse`); make build + up, 0010 applied on the existing volume, `scripts/smoke.py` OK, web 200
+- Env note: vitest fails ("reading 'config'") when the shell cwd uses a lowercase drive `e:`; run `make test` from `E:/...` (two module instances by path case)
+- **Next:** B2 adjusting entries (AJE/RJE) + computed adjusted TB
+
+**Done (2026-12-07, branch `feat/je-testing`, committed) - A2 review notes:**
 - `wp_entries kind=review_note` (migration 0009 widens the kind check); `workpaper.review_note_error()` / `open_notes()` (pure); route numbers new notes, pins `target_ref` + `opened_by` on replies, API key -> 403; approved sign-off -> 409 while notes are not closed; notes excluded from `state_hash`; GET workpaper returns `thread` + `summary.notes_open`
 - Web: notes panel under every KKP tab (thread, Jawab / Kembalikan / Tutup / Buka ulang), "Catatan reviu terbuka" list above the tabs, count on the engagement dashboard
 - Verified: make lint clean; make test: engine 226, api 29 unit, worker 8, web 42; tsc OK; API integration 27 passed (3 runs) on throwaway Postgres 17 incl. approve-with-open-note 409 -> close -> approve; make build + up, 0009 applied on the existing volume, `scripts/smoke.py` OK, web 200

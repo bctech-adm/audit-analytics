@@ -837,6 +837,70 @@ def test_account_map_suggest_confirm_and_reuse(client):
     assert m.json()["previous_engagement"]["id"] == nxt
 
 
+def test_fs_lines_suggest_confirm_and_reuse(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    client_name = f"PT Pos LK {uuid.uuid4().hex[:6]}"
+
+    def engagement(year):
+        r = client.post("/engagements", headers=H, json={
+            "client_name": client_name, "period_start": f"{year}-01-01",
+            "period_end": f"{year}-12-31",
+        })  # fmt: skip
+        eid = r.json()["id"]
+        for code, f in (("general-ledger", "gl_maju_bersama.csv"),
+                        ("trial-balance", "tb_maju_bersama.csv")):  # fmt: skip
+            _ingest_with_suggestions(client, tpls[code]["id"], JE_FIX / f, eid)
+        return eid
+
+    eid = engagement(2025)
+    m = client.get(f"/engagements/{eid}/account-map", headers=H).json()
+    assert m["fs_line_set"] == "sak-1" and m["tb_upload_id"]
+    assert {x["key"] for x in m["fs_lines"]} >= {"kas_setara_kas", "aset_tetap", "beban_umum"}
+    acc = {a["account"]: a for a in m["accounts"]}
+    assert acc["3101"]["journals"] == 0  # only in the TB, still gets a line
+    assert acc["1509"]["fs_suggestion"]["fs_line"] == "aset_tetap"  # accumulated dep. nets
+    assert acc["1101"]["fs_suggestion"] | {} == {**acc["1101"]["fs_suggestion"],
+        "fs_line": "kas_setara_kas", "source": "kamus"}  # fmt: skip
+    assert acc["1101"]["fs_confirmed"] is None
+
+    amap = {a: x["suggestion"]["category"] for a, x in acc.items() if x["suggestion"]["category"]}
+    fs_map = {a: x["fs_suggestion"]["fs_line"] for a, x in acc.items()
+              if x["fs_suggestion"]["fs_line"]}  # fmt: skip
+    fs_map["2301"] = "beban_akrual"  # auditor overrides one suggestion
+    r = client.put(f"/engagements/{eid}/account-map", headers=H, json={
+        "account_map": amap, "fs_map": {**fs_map, "1101": "kas"}, "confirmed_by": "auditor",
+    })  # fmt: skip
+    assert r.status_code == 400 and "fs_map" in r.text
+    r = client.put(f"/engagements/{eid}/account-map", headers=H, json={
+        "account_map": amap, "fs_map": fs_map, "confirmed_by": "auditor",
+    })  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert {a["account"]: a["fs_confirmed"] for a in r.json()["accounts"]} == fs_map
+    log = sql("SELECT params, result FROM audit_log WHERE action = 'account_map.confirm'"
+              " AND params->>'engagement_id' = %s", (eid,))[-1]  # fmt: skip
+    assert log["params"]["fs_line_set"] == "sak-1" and log["params"]["fs_map"] == fs_map
+    assert log["params"]["tb_dataset_sha256"]
+    fs = log["result"]["fs"]
+    assert sorted(fs["added"]) == sorted(fs_map) and fs["overridden_suggestions"] >= 1
+    d = {x["account"]: x for x in fs["decisions"]}
+    assert d["2301"]["new"] == "beban_akrual" and d["2301"]["suggested"] != "beban_akrual"
+    assert client.get(f"/engagements/{eid}", headers=H).json()["fs_grouping"] == {
+        "fs_line_set": "sak-1", "fs_map": fs_map}  # fmt: skip
+
+    # omitting fs_map keeps the confirmed lines; PATCH cannot touch them
+    r = client.put(f"/engagements/{eid}/account-map", headers=H,
+                   json={"account_map": amap, "confirmed_by": "auditor"})  # fmt: skip
+    assert r.status_code == 200 and r.json()["accounts"][0]["fs_confirmed"]
+    r = client.patch(f"/engagements/{eid}", headers=H, json={"fs_grouping": {}})
+    assert client.get(f"/engagements/{eid}", headers=H).json()["fs_grouping"]["fs_map"] == fs_map
+
+    # next period: the confirmed lines are suggested again
+    m = client.get(f"/engagements/{engagement(2026)}/account-map", headers=H).json()
+    s = {a["account"]: a["fs_suggestion"] for a in m["accounts"]}
+    assert s["2301"]["fs_line"] == "beban_akrual"
+    assert s["2301"]["source"] == "penugasan sebelumnya"
+
+
 def test_engagement_on_prefix_categories_keeps_v1():
     eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,
            "screening_params": {"account_categories": {"kas": ["11"]}}}  # fmt: skip

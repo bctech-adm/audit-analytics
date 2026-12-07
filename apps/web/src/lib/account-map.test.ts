@@ -3,9 +3,11 @@ import {
   type AccountRow,
   type AccountRule,
   acceptHigh,
+  acceptHighFs,
   coverage,
   disabledRules,
   initialDraft,
+  initialFsDraft,
   mergeScreening,
   needsReview,
   toAccountMap,
@@ -20,6 +22,8 @@ const row = (account: string, confirmed: string | null, category: string | null,
     credit: 0,
     confirmed,
     suggestion: { category, confidence, source: "kamus", reason: "" },
+    fs_confirmed: confirmed ? "pos_" + confirmed : null,
+    fs_suggestion: { fs_line: category && "pos_" + category, confidence, source: "kamus", reason: "" },
   }) as AccountRow;
 
 describe("account map", () => {
@@ -30,6 +34,14 @@ describe("account map", () => {
     expect(acceptHigh(rows, initialDraft(rows))).toEqual({ "1101": "kas_bank", "4101": "pendapatan_usaha", "9": "", X: "" });
     expect(acceptHigh(rows, { ...initialDraft(rows), "4101": "hpp" })["4101"]).toBe("hpp");
     expect(rows.filter(needsReview).map((r) => r.account)).toEqual(["9", "X"]);
+  });
+
+  it("handles financial-statement lines the same way", () => {
+    expect(initialFsDraft(rows)).toEqual({ "1101": "pos_kas_bank", "4101": "", "9": "", X: "" });
+    expect(acceptHighFs(rows, initialFsDraft(rows))["4101"]).toBe("pos_pendapatan_usaha");
+    // a confirmed category with an unconfirmed low-confidence line still needs a look
+    const r = { ...rows[0], fs_confirmed: null, fs_suggestion: { ...rows[0].fs_suggestion, confidence: "sedang" as const } };
+    expect(needsReview(r)).toBe(true);
   });
 
   it("saves only accounts with a category and counts coverage", () => {

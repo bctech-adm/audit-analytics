@@ -57,5 +57,10 @@ Every GL account gets a category of the Indonesian chart (`ID_CATEGORIES`) for K
 - Name and number disagreeing → `sedang`. No hint → no category; such accounts are reported as unmapped, never guessed.
 - Nothing is used until the auditor saves it (`PUT /engagements/{id}/account-map`, logged `account_map.confirm` with who, what changed and which suggestions were accepted). The form starts from confirmed categories only; high-confidence suggestions are taken with one click, the rest per account.
 
+## Financial-statement lines (`mapping/fs_lines.py`, set `sak-1`)
+Every GL/TB account also gets a line of a fixed Indonesian SAK chart (`FS_LINES`, frozen: a change is a new set) for lead sheets (B3).
+- Suggestion: confirmed earlier in this engagement → confirmed in the latest engagement of the same client → default line of the account's category (confirmed, else suggested), refined by a keyword on the name within that category (e.g. `beban_usaha` + "iklan" → Beban penjualan). Its confidence is that of the category. Accumulated depreciation sits in "Aset tetap - neto".
+- Saved with the categories in the same `PUT .../account-map` (`fs_map`), stored in `engagements.fs_grouping`, logged in the same `account_map.confirm` (per account old/new line vs suggestion, TB dataset SHA-256). Omitting `fs_map` keeps the confirmed lines.
+
 ## LLM (optional, Phase 2)
 May produce the initial suggestion from headers + samples. Output is still a *suggestion* → confirmed → deterministic transform. Never let the LLM emit transformed data.
