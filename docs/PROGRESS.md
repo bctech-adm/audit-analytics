@@ -1,6 +1,15 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/d1-ap-cycle`) - D1 AP cycle:**
+- Templates `ap-open-items` v1 (open supplier invoices at balance date, invoice no not unique, debit notes negative; default `aging`) and `cash-disbursements` v1 (dataset `payments`, optional `invoice_date` from the payment's support)
+- Engine test `ap_unrecorded_liabilities` (named-invoice payments pay only that invoice, unknown invoice → unmatched; then unreferenced payments FIFO per supplier; `kind=unmatched` per payment row, basis `invoice_before_as_of`/`inspect` WARNING, `invoice_after_as_of`/`below_threshold` INFO); `aging` reused
+- API: AP uploads in an engagement get `as_of` = balance date and the latest `cash-disbursements` upload auto-attached (+ `ap_unrecorded_liabilities` in default codes); web greys out AP tests on other templates / without payments
+- Docs AUDIT-TESTS.md (AP section), API.md, DECISIONS.md; fixtures `scripts/fixtures/ap/*_maju_bersama.csv`
+- Verified: make lint exit 0; make test exit 0: engine 335, api 31 unit, worker 8, web 59; API integration 40 passed twice on throwaway Postgres 17 (new `test_ap_cycle_payments_attached_and_as_of_from_engagement`); make build + up, `scripts/smoke.py` OK, both templates seeded locally, web 200
+- Not done: `threshold` not derived from engagement materiality (default 0 = every unmatched payment without invoice date is flagged); no AR/AP KKP workbook; no AP-to-TB tie-out
+- **Next:** D1 fixed assets (depreciation recalc, additions/disposals)
+
 **Done (2026-12-08, branch `feat/kkp-je-align`) - JE KKP gaps vs sample closed:**
 - Finding: the JE KKP export was already built from `docs/sample data/Contoh Isian KKP Uji Jurnal – PT Maju Bersama (fiktif).xlsx` (only the file itself was untracked); a label diff showed two real gaps, both closed (DECISIONS 2026-12-08)
 - JE-1 process understanding: `audit_engine/je1.py` (13 fixed aspects, evidence options, `is_complete`), `wp_entries kind=je1` (migration `0019_je1.sql`, ref = aspect 1–13), part of the sign-off `state_hash`; KKP sheet "JE-1" after JE-0 with dropdowns; C4 index row JE-1 (`n/13 aspek terdokumentasi`), `KKP_REFS` + review-note target `je1`; web tab "JE-1 Pemahaman proses" on `/kertas-kerja`

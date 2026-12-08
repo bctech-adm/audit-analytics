@@ -57,6 +57,17 @@ With an engagement the API sets `as_of` = engagement balance date for `aging` an
 
 Reference fixture: `scripts/fixtures/ar/*_maju_bersama.csv`.
 
+## Cycle tests — AP (D1)
+Template `ap-open-items` v1 (open supplier invoices at the balance-sheet date; roles as AR with `party`=supplier_code, `id`=invoice_no (not unique: supplier invoice numbers repeat across suppliers), debit notes / advances negative; default test `aging`) + `cash-disbursements` v1 (roles `date`, `id`=payment_no, `party`, `invoice_id` (optional), `invoice_date` (optional: invoice / goods-received date from the payment's support), `amount` ≥ 0).
+With an engagement the API sets `as_of` = engagement balance date for `aging` and `ap_unrecorded_liabilities`, attaches the latest ingested `cash-disbursements` upload as dataset `payments`, and then adds `ap_unrecorded_liabilities` to the default codes.
+
+| code | needs | what it finds |
+|---|---|---|
+| `aging` | date (+amount) | reused as is: age buckets of the open supplier invoices at `as_of` |
+| `ap_unrecorded_liabilities` | id, party, date, amount + **dataset `payments`** | payments dated in (`as_of`, `as_of` + `window_days` (60)] or `window_end` are matched to the open AP: first every payment naming an invoice pays only that open invoice of the same supplier (an unknown invoice is never re-allocated), then payments without an invoice pay the supplier's oldest open invoices. `kind=summary` (open/paid/unpaid, debit items, payments before/in/after window, unmatched + flagged totals) + `kind=unmatched` per payment row with an unmatched part, `basis`: `invoice_before_as_of` WARNING (likely unrecorded liability), `invoice_after_as_of` INFO (next period), `inspect` WARNING (no invoice date, part ≥ `threshold`, default 0), `below_threshold` INFO |
+
+Reference fixture: `scripts/fixtures/ap/*_maju_bersama.csv`.
+
 Auxiliary datasets: `@register(..., datasets=["tb"])`; the engine passes `params["_datasets"][name] = (df, roles)` (never persisted). Reference fixture: `scripts/fixtures/je/*_maju_bersama.csv` reproduces the sample KKP numbers.
 
 ## Adding a test

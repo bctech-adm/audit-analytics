@@ -1,0 +1,88 @@
+{
+  "code": "cash-disbursements",
+  "version": 1,
+  "name": "Pengeluaran Kas ke Pemasok",
+  "description": "Pembayaran kas/bank ke pemasok setelah tanggal neraca (untuk pencarian utang yang tidak tercatat): satu baris per pembayaran atau per alokasi ke faktur.",
+  "roles": {
+    "date": "payment_date",
+    "id": "payment_no",
+    "party": "supplier_code",
+    "invoice_id": "invoice_no",
+    "invoice_date": "invoice_date",
+    "amount": "amount"
+  },
+  "default_tests": ["duplicates"],
+  "cross_rules": [],
+  "fields": [
+    {
+      "key": "payment_date",
+      "label": "Tanggal Pembayaran",
+      "data_type": "date",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal uang keluar dari kas/bank.",
+      "example": "2027-01-18"
+    },
+    {
+      "key": "payment_no",
+      "label": "No Bukti Pengeluaran",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nomor bukti kas keluar. Boleh berulang bila satu pembayaran dialokasikan ke beberapa faktur.",
+      "example": "BKK/2027/01/0042"
+    },
+    {
+      "key": "supplier_code",
+      "label": "Kode Pemasok",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Kode pemasok, sama dengan kode di Daftar Utang.",
+      "example": "S-0031"
+    },
+    {
+      "key": "invoice_no",
+      "label": "No Faktur Dibayar",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Faktur pemasok yang dibayar. Kosong = dialokasikan ke faktur tertua pemasok.",
+      "example": "SB/INV/2612/0088"
+    },
+    {
+      "key": "invoice_date",
+      "label": "Tanggal Faktur / Penerimaan Barang-Jasa",
+      "data_type": "date",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal faktur atau tanggal barang/jasa diterima, dari dokumen pendukung pembayaran. Menentukan periode kewajiban.",
+      "example": "2026-12-20"
+    },
+    {
+      "key": "amount",
+      "label": "Nominal",
+      "data_type": "currency",
+      "required": true,
+      "unique": false,
+      "rules": {"min": 0},
+      "guidance": "Nominal yang dibayar (positif).",
+      "example": "48000000.00"
+    },
+    {
+      "key": "description",
+      "label": "Keterangan",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Uraian pembayaran.",
+      "example": "TRSF KE PT SUMBER BAHAN"
+    }
+  ]
+}

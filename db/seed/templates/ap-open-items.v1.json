@@ -1,0 +1,78 @@
+{
+  "code": "ap-open-items",
+  "version": 1,
+  "name": "Daftar Utang Usaha (Open Item)",
+  "description": "Rincian utang usaha yang masih terbuka per tanggal neraca: satu baris per faktur pemasok/nota debit.",
+  "roles": {
+    "party": "supplier_code",
+    "party_name": "supplier_name",
+    "id": "invoice_no",
+    "date": "invoice_date",
+    "due_date": "due_date",
+    "amount": "amount"
+  },
+  "default_tests": ["aging"],
+  "cross_rules": [],
+  "fields": [
+    {
+      "key": "supplier_code",
+      "label": "Kode Pemasok",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Kode pemasok di subledger utang (sama dengan kode di data pengeluaran kas).",
+      "example": "S-0031"
+    },
+    {
+      "key": "supplier_name",
+      "label": "Nama Pemasok",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nama pemasok.",
+      "example": "PT SUMBER BAHAN"
+    },
+    {
+      "key": "invoice_no",
+      "label": "No Faktur Pemasok",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nomor faktur pemasok atau nota debit yang masih terbuka. Boleh sama antar pemasok.",
+      "example": "SB/INV/2612/0088"
+    },
+    {
+      "key": "invoice_date",
+      "label": "Tanggal Faktur",
+      "data_type": "date",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal faktur pemasok (dasar umur utang).",
+      "example": "2026-11-28"
+    },
+    {
+      "key": "due_date",
+      "label": "Tanggal Jatuh Tempo",
+      "data_type": "date",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal jatuh tempo faktur (jika ada).",
+      "example": "2026-12-28"
+    },
+    {
+      "key": "amount",
+      "label": "Saldo Terbuka",
+      "data_type": "currency",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Sisa utang faktur per tanggal neraca. Nota debit / uang muka ke pemasok diisi negatif.",
+      "example": "48000000.00"
+    }
+  ]
+}
