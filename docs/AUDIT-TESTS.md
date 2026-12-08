@@ -45,6 +45,18 @@ K1 manual→revenue prefix · K2 posting date in [window_start, window_end] · K
   - Either way: On uncertain pairs a rule is listed but does not trigger K11 (combined sales entries would all hit); rare uncertain pairs do.
 - Off in the engine defaults (KKP exports of older runs recompute flags from their stored params); engagements default to `contra_max_journals` = 3.
 
+## Cycle tests — AR (D1)
+Template `ar-open-items` v1 (open invoices at the balance-sheet date; roles `party`=customer_code, `party_name`, `id`=invoice_no (unique), `date`=invoice_date, `due_date`, `amount`=open balance, credit notes negative; default tests `aging`, `ar_confirmation_sample`) + `cash-receipts` v1 (roles `date`, `id`=receipt_no, `party`, `invoice_id` (optional), `amount` ≥ 0).
+With an engagement the API sets `as_of` = engagement balance date for `aging` and `ar_subsequent_receipts`, attaches the latest ingested `cash-receipts` upload as dataset `receipts`, and then adds `ar_subsequent_receipts` to the default codes.
+
+| code | needs | what it finds |
+|---|---|---|
+| `aging` | date (+amount) | reused as is: age buckets of the open invoices at `as_of` |
+| `ar_subsequent_receipts` | id, party, date, amount + **dataset `receipts`** | receipts dated in (`as_of`, `as_of` + `window_days` (60)] or `window_end` are allocated: named invoice of the same customer first, the rest to the customer's oldest open invoices (invoice date, invoice no). `kind=summary` (open/collected/coverage, credit items, receipts before/in/after window) + `kind=uncollected` WARNING per invoice not fully paid (`status` none/partial) + `kind=unapplied` per customer with leftover cash (WARNING when the customer has no open invoice: possible unrecorded receivable / cut-off, else INFO) |
+| `ar_confirmation_sample` | party, amount (+party_name) | net balance per customer; every customer ≥ `key_threshold` (key item) + systematic MUS over the remaining debit balances (`n`=25, `seed`=42, customers ordered by code). Credit balances never sampled, listed in the summary. `kind=summary` + `kind=selected` per customer (row_refs = its open items, `reason` key/mus) |
+
+Reference fixture: `scripts/fixtures/ar/*_maju_bersama.csv`.
+
 Auxiliary datasets: `@register(..., datasets=["tb"])`; the engine passes `params["_datasets"][name] = (df, roles)` (never persisted). Reference fixture: `scripts/fixtures/je/*_maju_bersama.csv` reproduces the sample KKP numbers.
 
 ## Adding a test

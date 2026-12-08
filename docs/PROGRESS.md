@@ -1,6 +1,15 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/d1-ar-cycle`) - D1 AR cycle (first cycle of ROADMAP batch 7):**
+- Templates `ar-open-items` v1 (open invoices at balance date, invoice no unique, credit notes negative; defaults `aging`, `ar_confirmation_sample`) and `cash-receipts` v1 (dataset `receipts`)
+- Engine tests `ar_subsequent_receipts` (deterministic allocation: named invoice of same customer, then oldest open invoices; `uncollected` per invoice, `unapplied` per customer, WARNING if customer has no open invoice) and `ar_confirmation_sample` (key items >= `key_threshold` + MUS on net debit customer balances, credit balances listed); `aging` reused
+- API: AR uploads in an engagement get `as_of` = balance date (aging, subsequent receipts) and the latest `cash-receipts` upload auto-attached (+ `ar_subsequent_receipts` in default codes); web upload page greys out AR tests on other templates / without receipts
+- Docs AUDIT-TESTS.md (AR section), API.md, DECISIONS.md; fixtures `scripts/fixtures/ar/*_maju_bersama.csv`
+- Verified: make lint exit 0; make test exit 0: engine 330, api 31 unit, worker 8, web 58; API integration 39 passed twice on throwaway Postgres 17 (new `test_ar_cycle_receipts_attached_and_as_of_from_engagement`); make build + up, `scripts/smoke.py` OK, both templates seeded locally, web 200
+- Not done: no AR KKP workbook yet (results only via generic run page / results export); no AR-to-TB control-account tie-out
+- **Next:** compare the JE KKP export with `docs/sample data/Contoh Isian KKP Uji Jurnal – PT Maju Bersama (fiktif).xlsx` and align; then D1 AP (aging, unrecorded liabilities)
+
 **Done (2026-12-08) - A3 tick marks & cross-references (batch 6 complete), PR #16 merged:**
 - DB `0018_tickmarks.sql`: wp_entries kinds `tickmark_legend`, `tickmark`, `xref` (insert-only, lock trigger applies)
 - Engine `audit_engine/tickmarks.py` (pure: DEFAULT_LEGEND ✓ Σ ↔ ⊗, `parse_target` "kind:ref", `legend()` overlay + usage, `backlinks()`); `reports/tickmarks.py` (marks text + legend/xref section); KKP JE gets a "Tick mark" column on JE-4/5/6 + legend/xrefs on "Legenda" (row 17+); lead sheets get the column on LS-0, marks on each LS-n and a "Legenda" sheet

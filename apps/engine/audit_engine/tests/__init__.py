@@ -5,6 +5,8 @@ Add new tests here so they self-register when audit_engine is imported.
 
 from audit_engine.tests import (
     aging,
+    ar_confirmation_sample,
+    ar_subsequent_receipts,
     benford,
     contra_accounts,
     duplicates,
@@ -26,6 +28,8 @@ from audit_engine.tests import (
 
 __all__ = [
     "aging",
+    "ar_confirmation_sample",
+    "ar_subsequent_receipts",
     "benford",
     "contra_accounts",
     "duplicates",

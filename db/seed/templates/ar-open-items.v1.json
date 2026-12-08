@@ -1,0 +1,78 @@
+{
+  "code": "ar-open-items",
+  "version": 1,
+  "name": "Daftar Piutang Usaha (Open Item)",
+  "description": "Rincian piutang usaha yang masih terbuka per tanggal neraca: satu baris per faktur/nota kredit.",
+  "roles": {
+    "party": "customer_code",
+    "party_name": "customer_name",
+    "id": "invoice_no",
+    "date": "invoice_date",
+    "due_date": "due_date",
+    "amount": "amount"
+  },
+  "default_tests": ["aging", "ar_confirmation_sample"],
+  "cross_rules": [],
+  "fields": [
+    {
+      "key": "customer_code",
+      "label": "Kode Pelanggan",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Kode pelanggan di subledger piutang (sama dengan kode di data penerimaan kas).",
+      "example": "C-0012"
+    },
+    {
+      "key": "customer_name",
+      "label": "Nama Pelanggan",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nama pelanggan.",
+      "example": "PT MAJU JAYA"
+    },
+    {
+      "key": "invoice_no",
+      "label": "No Faktur",
+      "data_type": "text",
+      "required": true,
+      "unique": true,
+      "rules": {},
+      "guidance": "Nomor faktur penjualan atau nota kredit yang masih terbuka.",
+      "example": "INV/2026/12/0456"
+    },
+    {
+      "key": "invoice_date",
+      "label": "Tanggal Faktur",
+      "data_type": "date",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal faktur (dasar umur piutang).",
+      "example": "2026-11-15"
+    },
+    {
+      "key": "due_date",
+      "label": "Tanggal Jatuh Tempo",
+      "data_type": "date",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal jatuh tempo faktur (jika ada).",
+      "example": "2026-12-15"
+    },
+    {
+      "key": "amount",
+      "label": "Saldo Terbuka",
+      "data_type": "currency",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Sisa piutang faktur per tanggal neraca. Nota kredit / uang muka pelanggan diisi negatif.",
+      "example": "12500000.00"
+    }
+  ]
+}

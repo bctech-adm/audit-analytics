@@ -1735,3 +1735,53 @@ def test_lock_and_archive(client):
     path.chmod(0o644)
     path.write_bytes(b"tampered")
     assert client.get(f"{base}/archive.zip", headers=pa).status_code == 409
+
+
+def test_ar_cycle_receipts_attached_and_as_of_from_engagement(client):
+    """D1 AR: latest cash-receipts dataset auto-attached, as_of = engagement balance date."""
+    from audit_engine import run_audit
+    from audit_engine.frames import build_frame
+
+    fix = Path(__file__).resolve().parents[3] / "scripts" / "fixtures" / "ar"
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={"client_name": "PT AR (fiktif)",
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    eid = r.json()["id"]
+    ar = _ingest_with_suggestions(client, tpls["ar-open-items"]["id"],
+                                  fix / "ar_maju_bersama.csv", eid)  # fmt: skip
+    r = client.post(f"/uploads/{ar['upload_id']}/audit", headers=H,
+                    json={"test_codes": ["ar_subsequent_receipts"]})  # fmt: skip
+    assert r.status_code == 400 and "receipts" in r.text
+    cr = _ingest_with_suggestions(client, tpls["cash-receipts"]["id"],
+                                  fix / "receipts_maju_bersama.csv", eid)  # fmt: skip
+    assert (ar["row_count"], cr["row_count"]) == (6, 5)
+
+    r = client.post(f"/uploads/{ar['upload_id']}/audit", headers=H,
+                    json={"params": {"aging": {"buckets": [30, 90]}}})  # fmt: skip
+    assert r.status_code == 202, r.text
+    run = sql("SELECT * FROM audit_runs WHERE id = %s", (r.json()["run_id"],))[0]
+    assert run["test_codes"] == ["aging", "ar_confirmation_sample", "ar_subsequent_receipts"]
+    assert run["datasets"]["receipts"]["upload_id"] == cr["upload_id"]
+    assert run["params"]["aging"] == {"as_of": "2026-12-31", "buckets": [30, 90]}
+    assert run["params"]["ar_subsequent_receipts"] == {"as_of": "2026-12-31"}
+
+    def frame(upload_id):
+        tpl = sql("SELECT template_id FROM uploads WHERE id = %s", (upload_id,))[0]
+        fields = sql("SELECT key, data_type FROM template_fields WHERE template_id = %s"
+                     " ORDER BY ord", (tpl["template_id"],))  # fmt: skip
+        rows = sql("SELECT row_index, data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+                   (upload_id,))  # fmt: skip
+        return build_frame(rows, fields)
+
+    res = run_audit(frame(ar["upload_id"]), run["roles"], run["test_codes"], run["params"],
+                    {"receipts": (frame(cr["upload_id"]), run["datasets"]["receipts"]["roles"])})  # fmt: skip
+    by = {tr.test_code: tr.findings for tr in res.results}
+    s = by["ar_subsequent_receipts"][0].data
+    assert (s["open_total"], s["collected_total"], s["uncollected_count"]) == (2.075e9, 1.65e9, 3)
+    assert (s["receipts_in_window"], s["receipts_before_as_of"], s["credit_items"]) == (4, 1, 1)
+    un = [f.data for f in by["ar_subsequent_receipts"] if f.data["kind"] == "unapplied"]
+    assert un == [{"kind": "unapplied", "customer": "C-009", "amount": 3e7,
+                   "customer_in_ar": False, "receipt_nos": ["BKM-0015"]}]  # fmt: skip
+    assert by["ar_confirmation_sample"][0].data["population_count"] == 4
+    assert {f.data["as_of"] for f in by["aging"]} == {"2026-12-31"}

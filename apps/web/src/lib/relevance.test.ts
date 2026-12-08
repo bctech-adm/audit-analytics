@@ -32,4 +32,13 @@ describe("irrelevantReason", () => {
       expect(irrelevantReason(code, "bank-statement", mapped("rename"), false)).toBeNull();
     expect(irrelevantReason("join_match", "bank-statement", mapped("rename"), false)).not.toBeNull();
   });
+
+  it("limits AR tests to the AR template and needs receipts for subsequent receipts", () => {
+    const ar = (code: string, tpl = "ar-open-items", receipts = false) =>
+      irrelevantReason(code, tpl, mapped("rename"), false, receipts);
+    expect(ar("ar_confirmation_sample")).toBeNull();
+    expect(ar("ar_confirmation_sample", "bank-statement")).not.toBeNull();
+    expect(ar("ar_subsequent_receipts")).not.toBeNull();
+    expect(ar("ar_subsequent_receipts", "ar-open-items", true)).toBeNull();
+  });
 });

@@ -434,9 +434,15 @@ def enqueue_audit(
         tb = latest_dataset(conn, tenant.id, eng["id"], "trial-balance")
         if tb:
             aux_ids["tb"] = tb
+    if eng and tpl["code"] == "ar-open-items" and "receipts" not in aux_ids:
+        receipts = latest_dataset(conn, tenant.id, eng["id"], "cash-receipts")
+        if receipts:
+            aux_ids["receipts"] = receipts
     codes = body.test_codes if body.test_codes is not None else list(tpl["default_tests"])
     if body.test_codes is None and "tb" in aux_ids and tpl["code"] == "general-ledger":
         codes.append("tb_rollforward")
+    if body.test_codes is None and "receipts" in aux_ids and tpl["code"] == "ar-open-items":
+        codes.append("ar_subsequent_receipts")
     if body.test_codes is None and eng and tpl["code"] == "general-ledger":
         codes.append("contra_accounts")
     if not codes:
@@ -462,6 +468,10 @@ def enqueue_audit(
                 detail=f"{code}: {', '.join(MAP_KEYS)} come from the engagement's confirmed account map",
             )
     params = dict(body.params)
+    if eng and tpl["code"] == "ar-open-items":  # age and collect from the balance-sheet date
+        for code in ("aging", "ar_subsequent_receipts"):
+            if code in codes:
+                params[code] = {"as_of": eng["balance_date"].isoformat(), **params.get(code, {})}
     if eng and "je_risk_screening" in codes:
         params["je_risk_screening"] = {
             **screening_params(eng),
