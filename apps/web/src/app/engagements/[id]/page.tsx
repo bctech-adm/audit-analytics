@@ -156,6 +156,7 @@ export default function EngagementPage() {
                   formatRp(eng.performance_materiality),
                 ],
                 ["Tanggal neraca", formatDay(eng.balance_date)],
+                ["Tanggal laporan", eng.report_date ? formatDay(eng.report_date) : "—"],
                 ["Tahap", STAGE_LABELS[eng.stage] ?? eng.stage],
               ].map(([k, v]) => (
                 <div key={k}>
@@ -914,6 +915,7 @@ function ScreeningParams({
         Number((100 * (p?.contra_max_share ?? 0.05)).toFixed(2)),
       ),
       prio: String(p?.priority_min_criteria ?? 2),
+      report: engagement.report_date ?? "",
       om:
         engagement.overall_materiality === null
           ? ""
@@ -952,6 +954,7 @@ function ScreeningParams({
       await patchJson(`/engagements/${engagement.id}`, {
         overall_materiality: num(f.om),
         performance_materiality: num(f.pm),
+        report_date: f.report || null,
         screening_params: mergeScreening(engagement.screening_params, {
           revenue_prefixes: parseList(f.revenue),
           estimate_prefixes: parseList(f.estimate),
@@ -1022,6 +1025,12 @@ function ScreeningParams({
             "Materialitas pelaksanaan (Rp)",
             "pm",
             "K9: baris ≥ nilai ini.",
+          )}
+          {field(
+            "Tanggal laporan auditor",
+            "report",
+            "Rencana tanggal laporan; dipakai di portofolio (sisa hari).",
+            "date",
           )}
           {field(
             "Awalan akun pendapatan",

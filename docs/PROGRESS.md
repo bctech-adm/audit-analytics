@@ -1,7 +1,16 @@
 # Progress
 
 ## Current
-**Done (2026-12-08, branch `feat/je-testing`) - C5 lock & archive:**
+**Done (2026-12-08, branch `feat/je-testing`) - C6 partner portfolio (batch 5 complete):**
+- DB `0017_report_date.sql`: nullable `engagements.report_date` (POST/PATCH, logged `engagement.update`)
+- Engine `audit_engine/portfolio.py`: pure `summarize()` (papers done/in progress/total, open notes, JE sign-off level 0..3, days to report) over the C4 index rows
+- API `routes/portfolio.py`: `GET /portfolio` (member-scoped, read-only, reuses `get_index` per engagement); docs API.md, DATA-MODEL.md, DECISIONS.md
+- Web: `/portofolio` page (counts per stage, table with KKP progress → `/indeks`, sign-off, notes, report date, days left; ≤14 days / overdue highlighted), nav link, "Tanggal laporan auditor" field in the engagement editor + header
+- Verified: make lint exit 0; make test exit 0: engine 320, api 30 unit, worker 8, web 55; tsc OK; API integration 37 passed twice + worker 16 on throwaway Postgres 17 (extended `test_working_paper_index_counts_match`: PATCH report_date, portfolio row == index aggregates); make build + up, 0017 applied, `scripts/smoke.py` OK, live `/portfolio` 200 with 23 engagements and 0 mismatches vs each `/index`, web `/portofolio` 200
+
+- **Next:** batch 6 (B4, A3 polish) per docs/ROADMAP.md, or open a PR for `feat/je-testing` first
+
+**Done (2026-12-08) - C5 lock & archive:**
 - DB `0016_lock.sql`: engagement lock/archive columns; triggers (SQLSTATE `AA001`) freeze a locked engagement row and refuse new wp entries, evidence, runs and upload inserts/updates
 - Engine `audit_engine/archive.py`: pure `lock_blockers()` (reporting stage, every required checklist item incl. reporting, fresh partner sign-off, no runs in flight), `build_bundle()` (deterministic zip + `manifest.json` with every SHA-256), `verify_bundle()`
 - API `routes/archive.py`: `GET /lock`, `POST /lock` (partner only, permanent; bundle = run results, KKP JE/LS/AR/SAD/RR, evidence, audit_log.json, manifest; stored write-once in `storage.store_archive`; re-check under row lock; logs `engagement.lock`), `GET /archive.zip` (re-hashed, logged); `main.py` maps `AA001` -> 409; engagement responses carry lock columns; docs API.md, DATA-MODEL.md, DECISIONS.md

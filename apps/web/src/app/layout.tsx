@@ -26,6 +26,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Link href="/" className="hover:underline">
               Penugasan
             </Link>
+            <Link href="/portofolio" className="hover:underline">
+              Portofolio
+            </Link>
             <Link href="/upload" className="hover:underline">
               Unggah data
             </Link>

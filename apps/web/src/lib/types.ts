@@ -270,6 +270,7 @@ export interface Engagement {
   locked_by: string | null;
   archive_sha256: string | null;
   archive_size: number | null;
+  report_date: string | null;
 }
 
 export interface EngagementUpload {
@@ -893,4 +894,21 @@ export interface LockStatus {
   archive_sha256: string | null;
   archive_size: number | null;
   blockers: string[];
+}
+
+// C6 partner portfolio (GET /portfolio)
+export interface PortfolioRow {
+  engagement_id: string;
+  client_name: string;
+  period_end: string;
+  stage: Stage;
+  report_date: string | null;
+  locked_at: string | null;
+  papers_total: number;
+  papers_done: number;
+  papers_in_progress: number;
+  open_notes: number;
+  signoff_level: number;
+  signoff_levels: number;
+  days_to_report: number | null;
 }

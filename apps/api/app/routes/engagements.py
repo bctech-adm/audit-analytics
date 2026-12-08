@@ -20,7 +20,7 @@ router = APIRouter()
 COLS = (
     "id, client_name, period_start, period_end, balance_date, overall_materiality,"
     " performance_materiality, screening_params, fs_grouping, stage, created_at, updated_at,"
-    " locked_at, locked_by, archive_sha256, archive_size"
+    " locked_at, locked_by, archive_sha256, archive_size, report_date"
 )
 # K2 default window around period end, as in the sample KKP (28 Dec – 15 Jan for FY Dec 31).
 WINDOW_BEFORE_DAYS = 3
@@ -33,6 +33,7 @@ class EngagementIn(BaseModel):
     period_start: date
     period_end: date
     balance_date: date | None = None  # defaults to period_end
+    report_date: date | None = None  # planned audit report date (C6 portfolio)
     overall_materiality: float | None = Field(default=None, ge=0)
     performance_materiality: float | None = Field(default=None, ge=0)
     screening_params: dict = {}
@@ -43,6 +44,7 @@ class EngagementPatch(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
     balance_date: date | None = None
+    report_date: date | None = None
     overall_materiality: float | None = Field(default=None, ge=0)
     performance_materiality: float | None = Field(default=None, ge=0)
     screening_params: dict | None = None
@@ -117,8 +119,8 @@ def create_engagement(body: EngagementIn, conn: Conn, tenant: CurrentTenant) -> 
     with conn.transaction():
         conn.execute(
             "INSERT INTO engagements (id, tenant_id, client_name, period_start, period_end,"
-            " balance_date, overall_materiality, performance_materiality, screening_params)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            " balance_date, overall_materiality, performance_materiality, screening_params,"
+            " report_date) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
                 eid,
                 tenant.id,
@@ -129,6 +131,7 @@ def create_engagement(body: EngagementIn, conn: Conn, tenant: CurrentTenant) -> 
                 values["overall_materiality"],
                 values["performance_materiality"],
                 Jsonb(values["screening_params"]),
+                values["report_date"],
             ),
         )
         db.log_action(

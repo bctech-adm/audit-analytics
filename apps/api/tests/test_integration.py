@@ -1528,6 +1528,20 @@ def test_working_paper_index_counts_match(client):
     assert idx["JE-2"]["status"] == "not_started"  # no GL run yet
     assert idx["RR"]["prepared"]["name"] and idx["RR"]["reviewed"] is None
 
+    # C6: the portfolio row is the same engagement's index, aggregated
+    r = client.patch(base, headers=H, json={"report_date": "2099-03-31"})
+    assert r.status_code == 200 and r.json()["report_date"] == "2099-03-31", r.text
+    rows = client.get(f"{base}/index", headers=H).json()["rows"]
+    r = client.get("/portfolio", headers=H)
+    assert r.status_code == 200, r.text
+    p = next(x for x in r.json() if x["engagement_id"] == eid)
+    assert p["papers_total"] == len(rows)
+    assert p["papers_done"] == sum(x["status"] == "done" for x in rows)
+    assert p["papers_in_progress"] == sum(x["status"] == "in_progress" for x in rows)
+    assert p["open_notes"] == sum(x["open_notes"] for x in rows) == 1
+    assert p["signoff_level"] == 0 and p["stage"] == "acceptance"
+    assert p["days_to_report"] > 0
+
 
 def test_lock_and_archive(client):
     """C5: partner-only permanent lock, archive bundle with verifiable hashes, writes refused."""

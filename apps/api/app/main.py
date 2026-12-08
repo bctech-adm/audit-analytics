@@ -19,6 +19,7 @@ from app.routes import (
     engagements,
     evidence,
     materiality,
+    portfolio,
     risks,
     runs,
     stages,
@@ -88,6 +89,7 @@ app.include_router(stages.router)
 app.include_router(risks.router)
 app.include_router(evidence.router)
 app.include_router(wp_index.router)
+app.include_router(portfolio.router)
 app.include_router(archive.router)
 app.include_router(account_map.router)
 app.include_router(auth_users.router)
