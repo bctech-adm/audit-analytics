@@ -29,6 +29,7 @@ interface UploadData {
   tests: TestInfo[];
   runs: RunSummary[];
   hasTb: boolean;
+  hasReceipts: boolean;
 }
 
 async function fetchUploadData(id: string): Promise<UploadData> {
@@ -39,8 +40,8 @@ async function fetchUploadData(id: string): Promise<UploadData> {
     api<RunSummary[]>(`/runs?upload_id=${encodeURIComponent(id)}`),
     upload.engagement_id ? api<Overview>(`/engagements/${upload.engagement_id}/overview`) : null,
   ]);
-  const hasTb = !!overview?.uploads.some((u) => u.template_code === "trial-balance" && u.dataset_sha256);
-  return { upload, template, tests, runs, hasTb };
+  const has = (code: string) => !!overview?.uploads.some((u) => u.template_code === code && u.dataset_sha256);
+  return { upload, template, tests, runs, hasTb: has("trial-balance"), hasReceipts: has("cash-receipts") };
 }
 
 export default function UploadDetailPage() {
@@ -52,6 +53,7 @@ export default function UploadDetailPage() {
   const [tests, setTests] = useState<TestInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [hasTb, setHasTb] = useState(false);
+  const [hasReceipts, setHasReceipts] = useState(false);
   // poor journal option the user explicitly accepted; another choice must be accepted again
   const [accepted, setAccepted] = useState<string | null>(null);
   const [rows, setRows] = useState<MappingRow[]>([]);
@@ -68,6 +70,7 @@ export default function UploadDetailPage() {
     setTests(d.tests);
     setRuns(d.runs);
     setHasTb(d.hasTb);
+    setHasReceipts(d.hasReceipts);
     setValidation(d.upload.validation);
     if (initForms) {
       setRows(initialRows(d.template.fields, d.upload));
@@ -307,7 +310,7 @@ export default function UploadDetailPage() {
               const missing = t.required_roles.filter((role) => !(role in template.roles));
               const reason = missing.length
                 ? `template tidak punya role: ${missing.join(", ")}`
-                : irrelevantReason(t.code, template.code, upload, hasTb);
+                : irrelevantReason(t.code, template.code, upload, hasTb, hasReceipts);
               return (
                 <label key={t.code} className={`flex items-start gap-2 text-sm ${reason ? "opacity-50" : ""}`}>
                   <input

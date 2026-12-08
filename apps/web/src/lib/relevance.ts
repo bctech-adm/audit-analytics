@@ -2,15 +2,19 @@ import type { Upload } from "./types";
 
 /**
  * Why a test would say nothing (or something misleading) about this upload; null = relevant.
- * hasTb: the engagement has an ingested trial balance.
+ * hasTb: the engagement has an ingested trial balance; hasReceipts: an ingested cash-receipts dataset.
  */
 export function irrelevantReason(
   testCode: string,
   templateCode: string,
   upload: Pick<Upload, "mapping">,
   hasTb: boolean,
+  hasReceipts = false,
 ): string | null {
   if (testCode === "join_match") return "belum ada data pembanding";
+  if (testCode.startsWith("ar_") && templateCode !== "ar-open-items") return "khusus Daftar Piutang Usaha";
+  if (testCode === "ar_subsequent_receipts" && !hasReceipts)
+    return "Penerimaan Kas dari Pelanggan belum ada di penugasan";
   if (testCode === "tb_rollforward" && !hasTb) return "Neraca Saldo (TB) belum ada di penugasan";
   if (templateCode !== "general-ledger") return null;
   if (testCode === "gl_running_balance" && !upload.mapping?.rules.some((r) => r.target_field === "balance"))

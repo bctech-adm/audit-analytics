@@ -1,0 +1,77 @@
+{
+  "code": "cash-receipts",
+  "version": 1,
+  "name": "Penerimaan Kas dari Pelanggan",
+  "description": "Penerimaan kas/bank dari pelanggan setelah tanggal neraca (untuk uji subsequent receipts): satu baris per penerimaan atau per alokasi ke faktur.",
+  "roles": {
+    "date": "receipt_date",
+    "id": "receipt_no",
+    "party": "customer_code",
+    "invoice_id": "invoice_no",
+    "amount": "amount"
+  },
+  "default_tests": ["duplicates"],
+  "cross_rules": [],
+  "fields": [
+    {
+      "key": "receipt_date",
+      "label": "Tanggal Penerimaan",
+      "data_type": "date",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal uang diterima di kas/bank.",
+      "example": "2027-01-20"
+    },
+    {
+      "key": "receipt_no",
+      "label": "No Bukti Penerimaan",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Nomor bukti kas masuk. Boleh berulang bila satu penerimaan dialokasikan ke beberapa faktur.",
+      "example": "BKM/2027/01/0031"
+    },
+    {
+      "key": "customer_code",
+      "label": "Kode Pelanggan",
+      "data_type": "text",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Kode pelanggan, sama dengan kode di Daftar Piutang.",
+      "example": "C-0012"
+    },
+    {
+      "key": "invoice_no",
+      "label": "No Faktur Dilunasi",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Faktur yang dilunasi oleh penerimaan ini. Kosong = dialokasikan ke faktur tertua pelanggan.",
+      "example": "INV/2026/12/0456"
+    },
+    {
+      "key": "amount",
+      "label": "Nominal",
+      "data_type": "currency",
+      "required": true,
+      "unique": false,
+      "rules": {"min": 0},
+      "guidance": "Nominal yang diterima (positif).",
+      "example": "12500000.00"
+    },
+    {
+      "key": "description",
+      "label": "Keterangan",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Uraian penerimaan.",
+      "example": "TRSF DARI PT MAJU JAYA"
+    }
+  ]
+}
