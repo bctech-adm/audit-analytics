@@ -1794,3 +1794,52 @@ def test_ar_cycle_receipts_attached_and_as_of_from_engagement(client):
                    "customer_in_ar": False, "receipt_nos": ["BKM-0015"]}]  # fmt: skip
     assert by["ar_confirmation_sample"][0].data["population_count"] == 4
     assert {f.data["as_of"] for f in by["aging"]} == {"2026-12-31"}
+
+
+def test_ap_cycle_payments_attached_and_as_of_from_engagement(client):
+    """D1 AP: latest cash-disbursements dataset auto-attached, as_of = engagement balance date."""
+    from audit_engine import run_audit
+    from audit_engine.frames import build_frame
+
+    fix = Path(__file__).resolve().parents[3] / "scripts" / "fixtures" / "ap"
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={"client_name": "PT AP (fiktif)",
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    eid = r.json()["id"]
+    ap = _ingest_with_suggestions(client, tpls["ap-open-items"]["id"],
+                                  fix / "ap_maju_bersama.csv", eid)  # fmt: skip
+    r = client.post(f"/uploads/{ap['upload_id']}/audit", headers=H,
+                    json={"test_codes": ["ap_unrecorded_liabilities"]})  # fmt: skip
+    assert r.status_code == 400 and "payments" in r.text
+    cd = _ingest_with_suggestions(client, tpls["cash-disbursements"]["id"],
+                                  fix / "payments_maju_bersama.csv", eid)  # fmt: skip
+    assert (ap["row_count"], cd["row_count"]) == (5, 6)
+
+    r = client.post(f"/uploads/{ap['upload_id']}/audit", headers=H, json={})
+    assert r.status_code == 202, r.text
+    run = sql("SELECT * FROM audit_runs WHERE id = %s", (r.json()["run_id"],))[0]
+    assert run["test_codes"] == ["aging", "ap_unrecorded_liabilities"]
+    assert run["datasets"]["payments"]["upload_id"] == cd["upload_id"]
+    assert run["params"]["aging"] == {"as_of": "2026-12-31"}
+    assert run["params"]["ap_unrecorded_liabilities"] == {"as_of": "2026-12-31"}
+
+    def frame(upload_id):
+        tpl = sql("SELECT template_id FROM uploads WHERE id = %s", (upload_id,))[0]
+        fields = sql("SELECT key, data_type FROM template_fields WHERE template_id = %s"
+                     " ORDER BY ord", (tpl["template_id"],))  # fmt: skip
+        rows = sql("SELECT row_index, data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+                   (upload_id,))  # fmt: skip
+        return build_frame(rows, fields)
+
+    res = run_audit(frame(ap["upload_id"]), run["roles"], run["test_codes"], run["params"],
+                    {"payments": (frame(cd["upload_id"]), run["datasets"]["payments"]["roles"])})  # fmt: skip
+    by = {tr.test_code: tr.findings for tr in res.results}
+    s = by["ap_unrecorded_liabilities"][0].data
+    assert (s["open_total"], s["paid_total"], s["unpaid_total"]) == (9.5e8, 5e8, 4.5e8)
+    assert (s["payments_in_window"], s["rows_before_as_of"], s["debit_items"]) == (5, 1, 1)
+    assert (s["unmatched_total"], s["flagged_count"], s["flagged_total"]) == (2.5e8, 2, 1.9e8)
+    un = {f.data["payment_no"]: f.data["basis"] for f in by["ap_unrecorded_liabilities"][1:]}
+    assert un == {"BKK-0011": "invoice_before_as_of", "BKK-0014": "inspect",
+                  "BKK-0019": "invoice_after_as_of"}  # fmt: skip
+    assert {f.data["as_of"] for f in by["aging"]} == {"2026-12-31"}

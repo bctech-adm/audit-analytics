@@ -1,0 +1,6 @@
+Kode Pemasok,Nama Pemasok,No Faktur Pemasok,Tanggal Faktur,Tanggal Jatuh Tempo,Saldo Terbuka
+S-001,PT Sumber Bahan,INV-SB-1101,2026-11-01,2026-12-01,300000000
+S-001,PT Sumber Bahan,INV-SB-1215,2026-12-15,2027-01-14,450000000
+S-002,CV Logistik Prima,LP-1220,2026-12-20,2027-01-19,120000000
+S-002,CV Logistik Prima,DN-1222,2026-12-22,,-20000000
+S-003,PT Energi Nusantara,EN-1130,2026-11-30,2026-12-30,80000000

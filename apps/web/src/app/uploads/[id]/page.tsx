@@ -30,6 +30,7 @@ interface UploadData {
   runs: RunSummary[];
   hasTb: boolean;
   hasReceipts: boolean;
+  hasPayments: boolean;
 }
 
 async function fetchUploadData(id: string): Promise<UploadData> {
@@ -41,7 +42,7 @@ async function fetchUploadData(id: string): Promise<UploadData> {
     upload.engagement_id ? api<Overview>(`/engagements/${upload.engagement_id}/overview`) : null,
   ]);
   const has = (code: string) => !!overview?.uploads.some((u) => u.template_code === code && u.dataset_sha256);
-  return { upload, template, tests, runs, hasTb: has("trial-balance"), hasReceipts: has("cash-receipts") };
+  return { upload, template, tests, runs, hasTb: has("trial-balance"), hasReceipts: has("cash-receipts"), hasPayments: has("cash-disbursements") };
 }
 
 export default function UploadDetailPage() {
@@ -54,6 +55,7 @@ export default function UploadDetailPage() {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [hasTb, setHasTb] = useState(false);
   const [hasReceipts, setHasReceipts] = useState(false);
+  const [hasPayments, setHasPayments] = useState(false);
   // poor journal option the user explicitly accepted; another choice must be accepted again
   const [accepted, setAccepted] = useState<string | null>(null);
   const [rows, setRows] = useState<MappingRow[]>([]);
@@ -71,6 +73,7 @@ export default function UploadDetailPage() {
     setRuns(d.runs);
     setHasTb(d.hasTb);
     setHasReceipts(d.hasReceipts);
+    setHasPayments(d.hasPayments);
     setValidation(d.upload.validation);
     if (initForms) {
       setRows(initialRows(d.template.fields, d.upload));
@@ -310,7 +313,7 @@ export default function UploadDetailPage() {
               const missing = t.required_roles.filter((role) => !(role in template.roles));
               const reason = missing.length
                 ? `template tidak punya role: ${missing.join(", ")}`
-                : irrelevantReason(t.code, template.code, upload, hasTb, hasReceipts);
+                : irrelevantReason(t.code, template.code, upload, hasTb, hasReceipts, hasPayments);
               return (
                 <label key={t.code} className={`flex items-start gap-2 text-sm ${reason ? "opacity-50" : ""}`}>
                   <input

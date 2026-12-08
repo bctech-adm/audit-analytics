@@ -41,4 +41,12 @@ describe("irrelevantReason", () => {
     expect(ar("ar_subsequent_receipts")).not.toBeNull();
     expect(ar("ar_subsequent_receipts", "ar-open-items", true)).toBeNull();
   });
+
+  it("limits AP tests to the AP template and needs payments for the unrecorded liabilities search", () => {
+    const ap = (tpl: string, payments: boolean) =>
+      irrelevantReason("ap_unrecorded_liabilities", tpl, mapped("rename"), false, false, payments);
+    expect(ap("ap-open-items", true)).toBeNull();
+    expect(ap("ap-open-items", false)).not.toBeNull();
+    expect(ap("ar-open-items", true)).not.toBeNull();
+  });
 });
