@@ -1837,7 +1837,7 @@ def test_ap_cycle_payments_attached_and_as_of_from_engagement(client):
     by = {tr.test_code: tr.findings for tr in res.results}
     s = by["ap_unrecorded_liabilities"][0].data
     assert (s["open_total"], s["paid_total"], s["unpaid_total"]) == (9.5e8, 5e8, 4.5e8)
-    assert (s["payments_in_window"], s["payments_before_as_of"], s["debit_items"]) == (5, 1, 1)
+    assert (s["payments_in_window"], s["rows_before_as_of"], s["debit_items"]) == (5, 1, 1)
     assert (s["unmatched_total"], s["flagged_count"], s["flagged_total"]) == (2.5e8, 2, 1.9e8)
     un = {f.data["payment_no"]: f.data["basis"] for f in by["ap_unrecorded_liabilities"][1:]}
     assert un == {"BKK-0011": "invoice_before_as_of", "BKK-0014": "inspect",

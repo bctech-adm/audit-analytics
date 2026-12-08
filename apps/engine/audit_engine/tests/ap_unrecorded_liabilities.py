@@ -29,7 +29,8 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
     1. a payment naming an invoice pays only that open invoice of the same supplier; the
        rest of it (or all of it, when the invoice is not in the open AP) stays unmatched;
     2. then payments without an invoice pay the supplier's oldest open invoices
-       (invoice date, then invoice no). Payments are processed by (date, payment no, row).
+       (invoice date, then invoice no), except payments whose invoice date is after as_of
+       (next-period liability). Payment rows are processed by (date, payment no, row).
     Invoices with amount <= 0 (debit notes, advances) are not matched, only counted.
 
     Findings: one `kind=summary`; one `kind=unmatched` per payment row with an unmatched
@@ -42,7 +43,7 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
     params:
         as_of: balance-sheet date, ISO (default: latest invoice date, so runs are repeatable).
         window_days: days after as_of that count as subsequent (default 60).
-        window_end: ISO date, overrides window_days.
+        window_end: ISO date, overrides window_days. The window must end after as_of.
         threshold: inspection threshold for payments without an invoice date (default 0).
     """
     pdf, proles = params["_datasets"]["payments"]
@@ -56,11 +57,13 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
         end = date.fromisoformat(str(params["window_end"]))
     else:
         end = as_of + timedelta(days=int(params.get("window_days", 60)))
+    if end <= as_of:  # an empty window would read as a clean search
+        raise ValueError(f"window end {end} must be after as_of {as_of}")
     threshold = float(params.get("threshold", 0))
 
     # open invoices: [ref, invoice, supplier, invoice_date, amount, paid]
     items: dict[str, list[list]] = {}
-    by_invoice: dict[tuple[str, str], list] = {}
+    by_invoice: dict[tuple[str, str], list[list]] = {}  # invoice no may repeat
     debit_count, debit_total = 0, 0.0
     for ref, inv, sup, d, amt in zip(
         ap["__ref"].to_list(), ap[idc].to_list(), ap[pc].to_list(), ap[dc].to_list(),
@@ -73,8 +76,8 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
             continue
         row = [int(ref), _key(inv), _key(sup), d, amt, 0.0]
         items.setdefault(row[2], []).append(row)
-        by_invoice[(row[2], row[1])] = row
-    for rows in items.values():
+        by_invoice.setdefault((row[2], row[1]), []).append(row)
+    for rows in [*items.values(), *by_invoice.values()]:
         rows.sort(key=lambda r: (r[3], r[1], r[0]))
 
     pd_, pid, pp, pa = proles["date"], proles["id"], proles["party"], proles["amount"]
@@ -98,14 +101,13 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
     before = sum(1 for p in payments if p[0] <= as_of)
     after = len(payments) - len(in_window) - before
 
-    for p in in_window:  # pass 1: payments naming an invoice
-        target = by_invoice.get((p[3], p[4])) if p[4] else None
-        if target:
-            pay = min(p[6], target[4] - target[5])
-            target[5] += pay
+    for p in in_window:  # pass 1: payments naming an invoice (its rows oldest first)
+        for row in by_invoice.get((p[3], p[4]), []) if p[4] else []:
+            pay = min(p[6] - p[7], row[4] - row[5])
+            row[5] += pay
             p[7] += pay
     for p in in_window:  # pass 2: oldest open invoices of the supplier
-        if p[4]:
+        if p[4] or (p[5] is not None and p[5] > as_of):  # next-period support: never AP
             continue
         for row in items.get(p[3], []):
             if p[6] - p[7] <= EPS:
@@ -130,11 +132,12 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
     paid_total = sum(r[5] for rows in items.values() for r in rows)
     unpaid = [r for rows in items.values() for r in rows if r[4] - r[5] > EPS]
     flagged = [u for u in unmatched if u[9] in warn]
+    n_payments = len({(p[3], p[1]) for p in in_window})
     out: list[Finding] = [
         Finding(
             severity=Severity.INFO,
             summary=(
-                f"Unrecorded liabilities search {as_of} to {end}: {len(in_window)} payments, "
+                f"Unrecorded liabilities search {as_of} to {end}: {n_payments} payments, "
                 f"{round(sum(u[8] for u in unmatched), 2):,.2f} not in open AP, "
                 f"{len(flagged)} to follow up"
             ),
@@ -150,10 +153,11 @@ def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> li
                 "unpaid_total": round(sum(r[4] - r[5] for r in unpaid), 2),
                 "debit_items": debit_count,
                 "debit_total": round(debit_total, 2),
-                "payments_in_window": len(in_window),
-                "payments_in_window_total": round(sum(p[6] for p in in_window), 2),
-                "payments_before_as_of": before,
-                "payments_after_window": after,
+                "payments_in_window": n_payments,
+                "rows_in_window": len(in_window),
+                "rows_in_window_total": round(sum(p[6] for p in in_window), 2),
+                "rows_before_as_of": before,
+                "rows_after_window": after,
                 "unmatched_count": len(unmatched),
                 "unmatched_total": round(sum(u[8] for u in unmatched), 2),
                 "flagged_count": len(flagged),

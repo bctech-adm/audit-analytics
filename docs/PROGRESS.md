@@ -6,7 +6,8 @@
 - Engine test `ap_unrecorded_liabilities` (named-invoice payments pay only that invoice, unknown invoice → unmatched; then unreferenced payments FIFO per supplier; `kind=unmatched` per payment row, basis `invoice_before_as_of`/`inspect` WARNING, `invoice_after_as_of`/`below_threshold` INFO); `aging` reused
 - API: AP uploads in an engagement get `as_of` = balance date and the latest `cash-disbursements` upload auto-attached (+ `ap_unrecorded_liabilities` in default codes); web greys out AP tests on other templates / without payments
 - Docs AUDIT-TESTS.md (AP section), API.md, DECISIONS.md; fixtures `scripts/fixtures/ap/*_maju_bersama.csv`
-- Verified: make lint exit 0; make test exit 0: engine 335, api 31 unit, worker 8, web 59; API integration 40 passed twice on throwaway Postgres 17 (new `test_ap_cycle_payments_attached_and_as_of_from_engagement`); make build + up, `scripts/smoke.py` OK, both templates seeded locally, web 200
+- Verified: make lint exit 0; make test exit 0: engine 338, api 31 unit, worker 8, web 59; API integration 40 passed twice on throwaway Postgres 17 (new `test_ap_cycle_payments_attached_and_as_of_from_engagement`)
+- Review fixes: repeated invoice no per supplier paid oldest first, next-period payments (invoice date > as_of) never FIFO-matched, window ending on/before as_of raises, distinct `payments_in_window` vs `rows_*`, `cash-disbursements` has no default tests (split payments). `cash-receipts` v1 still defaults to `duplicates` on receipt_no (same false positive; changing it needs a v2); make build + up, `scripts/smoke.py` OK, both templates seeded locally, web 200
 - Not done: `threshold` not derived from engagement materiality (default 0 = every unmatched payment without invoice date is flagged); no AR/AP KKP workbook; no AP-to-TB tie-out
 - **Next:** D1 fixed assets (depreciation recalc, additions/disposals)
 

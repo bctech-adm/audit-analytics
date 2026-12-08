@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import polars as pl
+import pytest
 
 from audit_engine._types import Severity
 from audit_engine.engine import run_audit
@@ -73,11 +74,8 @@ def test_named_invoice_then_oldest_first_and_window():
     assert (s["open_count"], s["open_total"], s["paid_total"]) == (3, 600.0, 320.0)
     assert (s["unpaid_count"], s["unpaid_total"]) == (2, 280.0)
     assert (s["debit_items"], s["debit_total"]) == (1, -50.0)
-    assert (s["payments_in_window"], s["payments_before_as_of"], s["payments_after_window"]) == (
-        2,
-        1,
-        1,
-    )
+    assert (s["rows_in_window"], s["rows_before_as_of"], s["rows_after_window"]) == (2, 1, 1)
+    assert s["payments_in_window"] == 2
     assert s["unmatched_count"] == 0 and len(f) == 1
 
 
@@ -116,6 +114,46 @@ def test_named_payments_applied_before_fifo():
         ]
     )
     assert f[0].data["unmatched_count"] == 0 and f[0].data["paid_total"] == 200.0
+
+
+def test_repeated_invoice_no_of_one_supplier_paid_oldest_first():
+    ap = _ap(
+        [
+            ("S1", "PT Satu", "INV-9", date(2026, 11, 1), 100.0),
+            ("S1", "PT Satu", "INV-9", date(2026, 12, 1), 50.0),  # second instalment
+        ]
+    )
+    p = {"as_of": "2026-12-31", "_datasets": {"payments": (_cd(
+        [(date(2027, 1, 10), "P1", "S1", "INV-9", None, 120.0)]), CD_ROLES)}}  # fmt: skip
+    s = ap_unrecorded_liabilities(ap, AP_ROLES, p)[0].data
+    assert (s["paid_total"], s["unpaid_total"], s["unmatched_count"]) == (120.0, 30.0, 0)
+
+
+def test_next_period_payment_never_consumes_year_end_invoice():
+    # P1 (January goods) must not settle A-1/A-2; P2 (December support) does
+    f = _run(
+        [
+            (date(2027, 1, 5), "P1", "S1", None, date(2027, 1, 3), 100.0),
+            (date(2027, 1, 20), "P2", "S1", None, date(2026, 10, 1), 100.0),
+        ]
+    )
+    u = _unmatched(f)
+    assert set(u) == {"P1"} and u["P1"].data["basis"] == "invoice_after_as_of"
+    assert u["P1"].data["matched"] == 0.0 and f[0].data["paid_total"] == 100.0
+
+
+def test_split_payment_counted_once_and_empty_window_rejected():
+    f = _run(
+        [
+            (date(2027, 1, 5), "P1", "S1", "A-1", None, 100.0),
+            (date(2027, 1, 5), "P1", "S1", "A-2", None, 200.0),
+        ]
+    )
+    assert (f[0].data["payments_in_window"], f[0].data["rows_in_window"]) == (1, 2)
+    with pytest.raises(ValueError, match="window end"):
+        _run([], window_end="2026-12-01")
+    with pytest.raises(ValueError, match="window end"):
+        _run([], window_days=0)
 
 
 def test_repeatable_and_via_engine():
