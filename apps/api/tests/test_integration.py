@@ -1843,3 +1843,42 @@ def test_ap_cycle_payments_attached_and_as_of_from_engagement(client):
     assert un == {"BKK-0011": "invoice_before_as_of", "BKK-0014": "inspect",
                   "BKK-0019": "invoice_after_as_of"}  # fmt: skip
     assert {f.data["as_of"] for f in by["aging"]} == {"2026-12-31"}
+
+
+def test_fa_cycle_period_from_engagement(client):
+    """D1 fixed assets: default tests get period_start / as_of from the engagement."""
+    from audit_engine import run_audit
+    from audit_engine.frames import build_frame
+
+    fix = Path(__file__).resolve().parents[3] / "scripts" / "fixtures" / "fa"
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={"client_name": "PT FA (fiktif)",
+        "period_start": "2026-01-01", "period_end": "2026-12-31"})  # fmt: skip
+    assert r.status_code == 201, r.text
+    far = _ingest_with_suggestions(client, tpls["fixed-asset-register"]["id"],
+                                   fix / "far_maju_bersama.csv", r.json()["id"])  # fmt: skip
+    assert far["row_count"] == 6
+    for bad in ({"fa_additions_disposals": {"first_month": "Next"}},
+                {"fa_depreciation_recalc": {"period_start": "2027-01-01"}}):  # fmt: skip
+        r = client.post(f"/uploads/{far['upload_id']}/audit", headers=H, json={"params": bad})
+        assert r.status_code == 400, r.text
+
+    r = client.post(f"/uploads/{far['upload_id']}/audit", headers=H, json={})
+    assert r.status_code == 202, r.text
+    run = sql("SELECT * FROM audit_runs WHERE id = %s", (r.json()["run_id"],))[0]
+    assert run["test_codes"] == ["fa_depreciation_recalc", "fa_additions_disposals"]
+    period = {"period_start": "2026-01-01", "as_of": "2026-12-31"}
+    assert run["params"] == {"fa_depreciation_recalc": period, "fa_additions_disposals": period}
+
+    tpl = sql("SELECT template_id FROM uploads WHERE id = %s", (far["upload_id"],))[0]
+    fields = sql("SELECT key, data_type FROM template_fields WHERE template_id = %s ORDER BY ord",
+                 (tpl["template_id"],))  # fmt: skip
+    rows = sql("SELECT row_index, data FROM raw_rows WHERE upload_id = %s ORDER BY row_index",
+               (far["upload_id"],))  # fmt: skip
+    res = run_audit(build_frame(rows, fields), run["roles"], run["test_codes"], run["params"], {})
+    by = {tr.test_code: tr.findings for tr in res.results}
+    dep = by["fa_depreciation_recalc"]
+    assert dep[0].data["expected_charge"] == 2.1e8
+    assert [f.data["asset"] for f in dep if f.data["kind"] == "difference"] == ["AT-MSN-0012"]
+    s = by["fa_additions_disposals"][0].data
+    assert (s["opening_cost"], s["additions_cost"], s["disposals_cost"]) == (2.28e9, 1.2e8, 2.4e8)

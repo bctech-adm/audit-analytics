@@ -9,7 +9,7 @@ import { api, errorText, postJson } from "@/lib/api";
 import { canConfirmMapping, canRunAudit, formatCell, formatDate } from "@/lib/format";
 import { activeOption, applyRule, buildRules, initialRows, isPoorOption, type MappingRow } from "@/lib/mapping";
 import { useMe } from "@/lib/me";
-import { irrelevantReason } from "@/lib/relevance";
+import { defaultTests, irrelevantReason } from "@/lib/relevance";
 import type {
   AuditEnqueued,
   JournalOption,
@@ -77,7 +77,16 @@ export default function UploadDetailPage() {
     setValidation(d.upload.validation);
     if (initForms) {
       setRows(initialRows(d.template.fields, d.upload));
-      setSelectedTests(d.template.default_tests);
+      setSelectedTests(
+        defaultTests(
+          d.template.code,
+          d.template.default_tests,
+          !!d.upload.engagement_id,
+          d.hasTb,
+          d.hasReceipts,
+          d.hasPayments,
+        ),
+      );
     }
   }, []);
 

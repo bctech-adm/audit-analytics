@@ -23,6 +23,18 @@ def _key(v) -> str:
     return "" if v is None else str(v).strip()
 
 
+def check_params(p: dict) -> None:
+    """Raise ValueError on a search window that cannot be valid (checked before a run is queued)."""
+    if p.get("window_days") is not None and int(p["window_days"]) <= 0:
+        raise ValueError(f"window_days must be > 0, got {p['window_days']}")
+    if (
+        p.get("as_of")
+        and p.get("window_end")
+        and date.fromisoformat(str(p["window_end"])) <= date.fromisoformat(str(p["as_of"]))
+    ):
+        raise ValueError(f"window end {p['window_end']} must be after as_of {p['as_of']}")
+
+
 @register("ap_unrecorded_liabilities", roles=REQUIRED_ROLES, datasets=["payments"])
 def ap_unrecorded_liabilities(df: pl.DataFrame, roles: dict, params: dict) -> list[Finding]:
     """Match payments dated in (as_of, window_end] to the open AP, deterministically:

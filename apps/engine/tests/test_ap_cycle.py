@@ -9,7 +9,7 @@ import pytest
 
 from audit_engine._types import Severity
 from audit_engine.engine import run_audit
-from audit_engine.tests.ap_unrecorded_liabilities import ap_unrecorded_liabilities
+from audit_engine.tests.ap_unrecorded_liabilities import ap_unrecorded_liabilities, check_params
 from audit_engine.tests.registry import all_tests, required_datasets, required_roles
 
 SEED = Path(__file__).parent / "../../../db/seed/templates"
@@ -171,3 +171,11 @@ def test_repeatable_and_via_engine():
     assert fs[0].data["unmatched_total"] == 75.0 and fs[1].severity == Severity.WARNING
     for x in fs:
         json.dumps(x.data)
+
+
+def test_check_params_rejects_empty_window():
+    check_params({"as_of": "2026-12-31", "window_days": 30})
+    check_params({"window_end": "2027-01-31"})  # as_of from the data: not checkable here
+    for bad in ({"window_days": 0}, {"as_of": "2026-12-31", "window_end": "2026-12-31"}):
+        with pytest.raises(ValueError):
+            check_params(bad)
