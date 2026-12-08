@@ -5,11 +5,13 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { TickMarks, useHashTarget } from "@/components/tickmarks";
 import { ErrorBox, StatTile, StatusLine } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { ROLE_LABEL, useMe, type Me } from "@/lib/me";
 import { formatDay, formatInt, formatRp, formatRpShort } from "@/lib/je";
+import { targetTab } from "@/lib/tickmarks";
 import type {
   Attributes,
   Engagement,
@@ -74,6 +76,7 @@ async function fetchData(id: string): Promise<Data> {
 }
 
 type SaveFn = (kind: WpKind, ref: string | null, data: object) => Promise<WpEntry | null>;
+type MarksFn = (target: string) => React.ReactNode;
 
 export default function WorkpaperPage() {
   const { id } = useParams<{ id: string }>();
@@ -88,6 +91,13 @@ export default function WorkpaperPage() {
       .then(setD)
       .catch((e) => setError(errorText(e)));
   }, [id]);
+
+  // "#finding:2" (cross-ref link) opens the KKP tab of that item and scrolls to its row
+  const openTarget = useCallback((t: string) => {
+    const tab = targetTab(t);
+    if (tab) setTab(tab);
+  }, []);
+  useHashTarget(!!d, openTarget);
 
   const save: SaveFn = useCallback(
     async (kind, ref, data) => {
@@ -116,6 +126,7 @@ export default function WorkpaperPage() {
   const memo = d.wp.entries.memo[0]?.data ?? {};
   const notes = d.wp.entries.review_note;
   const openNotes = notes.filter((n) => n.data.status !== "closed");
+  const marks: MarksFn = (t) => <TickMarks eid={id} wp={d.wp} target={t} />;
 
   return (
     <div className="space-y-5">
@@ -194,13 +205,14 @@ export default function WorkpaperPage() {
           tests={d.wp.entries.je_test}
           prio={d.prio}
           save={save}
+          marks={marks}
           onFinding={(p) => {
             setPrefill(p);
             setTab("je6");
           }}
         />
       )}
-      {tab === "je5" && <Je5 memo={memo} entries={d.wp.entries.topside} save={save} />}
+      {tab === "je5" && <Je5 memo={memo} entries={d.wp.entries.topside} save={save} marks={marks} />}
       {tab === "je6" && (
         <Je6
           entries={d.wp.entries.finding}
@@ -208,6 +220,7 @@ export default function WorkpaperPage() {
           prefill={prefill}
           clearPrefill={() => setPrefill(null)}
           save={save}
+          marks={marks}
         />
       )}
       {tab === "je0" && <Je0 memo={memo} save={save} />}
@@ -244,12 +257,14 @@ function Je4({
   tests,
   prio,
   save,
+  marks,
   onFinding,
 }: {
   journals: JournalHit[];
   tests: WpEntry<JeTestData>[];
   prio: number;
   save: SaveFn;
+  marks: MarksFn;
   onFinding: (p: Partial<FindingData>) => void;
 }) {
   const [all, setAll] = useState(false);
@@ -312,7 +327,11 @@ function Je4({
               const dirty = j.journal_no in drafts;
               const res = attributeResult(cur.attributes);
               return (
-                <tr key={j.journal_no} className={dirty ? "bg-amber-50 dark:bg-amber-950/30" : ""}>
+                <tr
+                  key={j.journal_no}
+                  id={`je_test:${j.journal_no}`}
+                  className={dirty ? "bg-amber-50 dark:bg-amber-950/30" : ""}
+                >
                   <td className="min-w-48">
                     <div className="font-mono text-xs font-semibold">{j.journal_no}</div>
                     <div className="muted text-xs">
@@ -322,6 +341,7 @@ function Je4({
                       Dr {j.debit_accounts.join(", ")} / Cr {j.credit_accounts.join(", ")} · {j.criteria.join(", ")}
                     </div>
                     {s && <div className="muted text-[11px]">disimpan {s.author}, {formatDate(s.created_at)}</div>}
+                    {s && <div className="mt-1">{marks(`je_test:${j.journal_no}`)}</div>}
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <Result attrs={cur.attributes} />
                       <button className="btn px-2 py-0.5 text-xs" disabled={!dirty} onClick={() => commit(j.journal_no)}>
@@ -389,7 +409,17 @@ function Je4({
 
 const EMPTY_TOPSIDE: TopsideData = { type: "Top-side", attributes: {} };
 
-function Je5({ memo, entries, save }: { memo: MemoData; entries: WpEntry<TopsideData>[]; save: SaveFn }) {
+function Je5({
+  memo,
+  entries,
+  save,
+  marks,
+}: {
+  memo: MemoData;
+  entries: WpEntry<TopsideData>[];
+  save: SaveFn;
+  marks: MarksFn;
+}) {
   const [recon, setRecon] = useState({
     tb: memo.profit_per_tb?.toString() ?? "",
     adj: memo.topside_net?.toString() ?? "",
@@ -462,8 +492,11 @@ function Je5({ memo, entries, save }: { memo: MemoData; entries: WpEntry<Topside
               </thead>
               <tbody>
                 {entries.map((e) => (
-                  <tr key={e.ref}>
-                    <td className="font-mono text-xs font-semibold">{e.ref}</td>
+                  <tr key={e.ref} id={`topside:${e.ref}`}>
+                    <td className="text-xs">
+                      <div className="font-mono font-semibold">{e.ref}</div>
+                      {marks(`topside:${e.ref}`)}
+                    </td>
                     <td className="text-xs">{e.data.type}</td>
                     <td className="text-xs">{e.data.description}</td>
                     <td className="text-xs">
@@ -570,12 +603,14 @@ function Je6({
   prefill,
   clearPrefill,
   save,
+  marks,
 }: {
   entries: WpEntry<FindingData>[];
   tests: WpEntry<JeTestData>[];
   prefill: Partial<FindingData> | null;
   clearPrefill: () => void;
   save: SaveFn;
+  marks: MarksFn;
 }) {
   const [ref, setRef] = useState<string | null>(null);
   const [form, setForm] = useState<FindingData>(() => ({ ...EMPTY_FINDING, ...prefill }));
@@ -619,8 +654,11 @@ function Je6({
               </thead>
               <tbody>
                 {entries.map((e) => (
-                  <tr key={e.ref}>
-                    <td className="font-semibold">#{e.ref}</td>
+                  <tr key={e.ref} id={`finding:${e.ref}`}>
+                    <td>
+                      <div className="font-semibold">#{e.ref}</div>
+                      {marks(`finding:${e.ref}`)}
+                    </td>
                     <td className="font-mono text-xs">
                       {e.data.journal_ref || "—"} <span className="muted">({e.data.source})</span>
                     </td>

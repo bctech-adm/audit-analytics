@@ -11,6 +11,7 @@ from typing import Literal
 
 from audit_engine.adjustments import check_lines
 from audit_engine.risks import check_risk
+from audit_engine.tickmarks import parse_target
 from pydantic import BaseModel, ConfigDict, Field
 
 Tick = Literal["✓", "✗", "N/A"] | None
@@ -160,6 +161,29 @@ class RiskData(_Base):
     deleted: bool = False
 
 
+class TickmarkLegendData(_Base):
+    """A3 legend symbol (ref = the symbol): adds, re-words or deletes one."""
+
+    meaning: str = ""
+    deleted: bool = False
+
+
+class TickmarkData(_Base):
+    """A3 marks on one target (ref = "kind:ref"); symbols must be in the engagement legend."""
+
+    symbols: list[str] = []
+    note: str = ""
+    deleted: bool = False
+
+
+class XrefData(_Base):
+    """A3 one-way cross-reference between two targets ("kind:ref"); ref auto-numbered."""
+
+    from_ref: str
+    to_ref: str
+    deleted: bool = False
+
+
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
     "je_test": JeTestData,
@@ -171,6 +195,9 @@ MODELS: dict[str, type[_Base]] = {
     "materiality": MaterialityData,
     "checklist": ChecklistData,
     "risk": RiskData,
+    "tickmark_legend": TickmarkLegendData,
+    "tickmark": TickmarkData,
+    "xref": XrefData,
 }
 
 
@@ -192,6 +219,21 @@ def validate_data(kind: str, ref: str | None, data: dict) -> dict:
             r["ref"] = r["ref"].strip()
         if not out["deleted"]:
             check_risk(out)
+    if kind == "tickmark_legend":
+        if not (ref or "").strip() or len(ref) > 8:
+            raise ValueError("simbol tick mark wajib diisi (maks. 8 karakter)")
+        if not out["deleted"] and not out["meaning"].strip():
+            raise ValueError("arti simbol wajib diisi")
+    if kind == "tickmark":
+        parse_target(ref or "")
+        out["symbols"] = list(dict.fromkeys(s.strip() for s in out["symbols"] if s.strip()))
+        if not out["deleted"] and not out["symbols"]:
+            raise ValueError("pilih minimal satu simbol (atau hapus tanda)")
+    if kind == "xref":
+        for end in ("from_ref", "to_ref"):
+            out[end] = ":".join(parse_target(out[end]))
+        if out["from_ref"] == out["to_ref"]:
+            raise ValueError("referensi silang tidak boleh ke dirinya sendiri")
     if kind == "adjustment":
         for ln in out["lines"]:
             ln["account"] = ln["account"].strip()
@@ -229,8 +271,15 @@ def _ref_key(ref: str):
     return (1, head, int(n)) if head and n.isdigit() else (1, ref, 0)
 
 
+def latest(entries: list[dict], kind: str) -> list[dict]:
+    """Latest version per ref of one kind, deleted ones included (legend deletions hide a
+    default symbol, so they must stay visible)."""
+    out = {e["ref"]: e for e in sorted(entries, key=lambda e: e["id"]) if e["kind"] == kind}
+    return list(out.values())
+
+
 def next_ref(entries: list[dict], kind: str) -> str:
-    """Next sequential number for auto-numbered kinds (finding, review_note)."""
+    """Next sequential number for auto-numbered kinds (finding, review_note, xref)."""
     nums = [int(e["ref"]) for e in entries if e["kind"] == kind and e["ref"].isdigit()]
     return str(max(nums, default=0) + 1)
 
@@ -269,7 +318,7 @@ def state_hash(cur: dict[str, list[dict]], run_id) -> str:
         (k, e["ref"], e["id"])
         for k, es in cur.items()
         # notes discuss the paper; checklists and risks are papers of their own
-        if k not in ("signoff", "review_note", "checklist", "risk")
+        if k not in ("signoff", "review_note", "checklist", "risk", "tickmark_legend")
         for e in es
     )
     payload = json.dumps({"run_id": str(run_id) if run_id else None, "entries": items})

@@ -11,6 +11,7 @@ from audit_engine._types import Severity
 from audit_engine.engine import MissingDatasetError
 from audit_engine.tests.je_balance import je_balance
 from audit_engine.tests.je_risk_screening import je_risk_screening, screen_lines
+from audit_engine.tickmarks import DEFAULT_LEGEND
 
 FIX = Path(__file__).resolve().parents[3] / "scripts" / "fixtures" / "je"
 
@@ -281,7 +282,7 @@ def test_kkp_workbook_fills_workpaper_entries():
         engagement={"client_name": "x", "period_start": None, "period_end": None,
                     "balance_date": None},
         gl=gl(), gl_roles=GL_ROLES, findings=findings, screening_params=KKP_PARAMS,
-        provenance={}, workpaper=wp,
+        provenance={}, workpaper=wp, tickmarks=TICKMARKS,
     )))  # fmt: skip
     je4 = wb["JE-4"]
     rows = {je4.cell(r, 2).value: r for r in range(10, 20) if je4.cell(r, 2).value}
@@ -296,6 +297,24 @@ def test_kkp_workbook_fills_workpaper_entries():
     )
     assert wb["JE-5"]["B4"].value == 4.85e9 and wb["JE-5"]["B12"].value == "TS-01"
     assert wb["JE-6"]["D9"].value == "Pisah batas" and wb["JE-6"]["F9"].value == 1.75e9
+    # A3: marks column at the end of JE-4/5/6, engagement legend + cross-refs on Legenda
+    assert je4.cell(9, 20).value == "Tick mark" and je4.cell(r, 20).value == "✓ ⊗ — cek faktur"
+    assert je4.cell(rows["GJ-0991"], 20).value is None  # no marks
+    assert wb["JE-5"].cell(12, 18).value == "Σ" and wb["JE-6"].cell(9, 12).value == "↔"
+    lg = wb["Legenda"]
+    assert lg["A17"].value == "Tick mark engagement" and lg["A19"].value == "✓"
+    assert [lg.cell(26, k).value for k in (1, 2, 3)] == ["1", "JE-4 SJ-0988", "JE-6 1"]
+
+
+TICKMARKS = {
+    "legend": [{"symbol": s, "meaning": m, "used": 1} for s, m in DEFAULT_LEGEND.items()],
+    "marks": [
+        {"ref": "je_test:SJ-0988", "data": {"symbols": ["✓", "⊗"], "note": "cek faktur"}},
+        {"ref": "topside:TS-01", "data": {"symbols": ["Σ"], "note": ""}},
+        {"ref": "finding:1", "data": {"symbols": ["↔"], "note": ""}},
+    ],
+    "xrefs": [{"ref": "1", "data": {"from_ref": "je_test:SJ-0988", "to_ref": "finding:1"}}],
+}
 
 
 def test_criteria_without_data_are_untestable_not_zero():

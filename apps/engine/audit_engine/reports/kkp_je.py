@@ -91,6 +91,7 @@ def build_kkp_je(
     provenance: dict,
     workpaper: dict[str, list[dict]] | None = None,
     evidence: list[dict] | None = None,
+    tickmarks: dict | None = None,
 ) -> bytes:
     """Build the KKP workbook.
 
@@ -103,7 +104,11 @@ def build_kkp_je(
     workpaper: current auditor entries by kind (memo, je_test, topside, finding, signoff), each
         ``{ref, data}``; filled into JE-0/4/5/6 instead of leaving the yellow cells empty.
     evidence: attachments linked to JE-4/5/6 refs; given → a "Bukti" sheet lists them.
+    tickmarks: A3 legend, marks and cross-refs (reports.tickmarks); given → a "Tick mark" column
+        on JE-4/5/6 and the engagement legend + cross-refs on "Legenda".
     """
+    from audit_engine.reports.tickmarks import legend_section, marks_text
+
     wb = Workbook()
     bal = _summary(findings.get("je_balance", []))
     rf_sum = _summary(findings.get("tb_rollforward", []))
@@ -126,12 +131,26 @@ def build_kkp_je(
     )
     _je5(wb.create_sheet("JE-5"), memo, wp.get("topside", []))
     _je6(wb.create_sheet("JE-6"), wp.get("finding", []))
+    if tickmarks is not None:  # last column of each table: marks per item
+        for name, kind, hrow, col, refcol in (("JE-4", "je_test", 9, 20, 2),
+                                              ("JE-5", "topside", 11, 18, 2),
+                                              ("JE-6", "finding", 8, 12, 1)):  # fmt: skip
+            ws = wb[name]
+            c = ws.cell(hrow, col, "Tick mark")
+            c.fill, c.font, c.alignment = HEAD_FILL, HEAD_FONT, WRAP
+            ws.column_dimensions[c.column_letter].width = 24
+            r = hrow + 1
+            while ws.cell(r, refcol).value not in (None, ""):
+                ws.cell(r, col, marks_text(tickmarks, f"{kind}:{ws.cell(r, refcol).value}"))
+                r += 1
     if evidence is not None:
         from audit_engine.reports.evidence import evidence_sheet
 
         evidence_sheet(wb.create_sheet("Bukti"), evidence)
     _data_gl(wb.create_sheet("Data_GL"), gl, gl_roles, screening_params)
     _legend(wb.create_sheet("Legenda"))
+    if tickmarks is not None:
+        legend_section(wb["Legenda"], 17, tickmarks)
 
     buf = io.BytesIO()
     wb.save(buf)

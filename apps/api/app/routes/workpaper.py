@@ -15,12 +15,13 @@ import psycopg
 from audit_engine.adjustments import adjusted_tb
 from audit_engine.integrity.hashing import hash_records
 from audit_engine.lead_sheets import lead_sheets
-from audit_engine.mapping.fs_lines import FS_LINE_SET
+from audit_engine.mapping.fs_lines import FS_LINE_SET, FS_LINES
 from audit_engine.reports.analytical_review import build_analytical_review
 from audit_engine.reports.lead_sheets import build_lead_sheets
 from audit_engine.reports.sad import build_sad
 from audit_engine.sad import summarise
 from audit_engine.tests.tb_fluctuation import analyse
+from audit_engine.tickmarks import backlinks, legend, parse_target
 from fastapi import APIRouter, HTTPException, Response
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
@@ -40,7 +41,18 @@ SNAPSHOT_KEYS = ("posting_date", "debit_accounts", "credit_accounts", "criteria"
 
 
 class EntryIn(BaseModel):
-    kind: Literal["memo", "je_test", "topside", "finding", "signoff", "review_note", "adjustment"]
+    kind: Literal[
+        "memo",
+        "je_test",
+        "topside",
+        "finding",
+        "signoff",
+        "review_note",
+        "adjustment",
+        "tickmark_legend",
+        "tickmark",
+        "xref",
+    ]
     ref: str | None = None
     data: dict
     author: str | None = None  # ignored for logged-in users (their name is used)
@@ -108,6 +120,14 @@ def tb_balances(conn: psycopg.Connection, upload_id) -> list[dict]:
     ).fetchall()  # fmt: skip
 
 
+def target_exists(cur: dict[str, list[dict]], target: str) -> bool:
+    """A3: does the "kind:ref" target exist as a current working-paper item (or FS line)?"""
+    kind, ref = parse_target(target)
+    if kind == "fs_line":
+        return ref in FS_LINES
+    return any(e["ref"] == ref for e in cur[kind])
+
+
 def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
     entries = load_entries(conn, engagement_id)
     cur = workpaper.current(entries)
@@ -123,10 +143,19 @@ def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
         ]
     return {
         "entries": cur,
+        "legend": legend(workpaper.latest(entries, "tickmark_legend"), cur["tickmark"]),
+        "backlinks": backlinks(cur["xref"]),
         "summary": workpaper.summary(cur),
         "state_hash": h,
         "latest_run_id": run_id,
     }
+
+
+def tickmarks_for_export(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
+    """A3 legend, marks and cross-refs in the shape audit_engine.reports.tickmarks expects."""
+    wp = build_workpaper(conn, tenant_id, engagement_id)
+    return {"legend": wp["legend"], "marks": wp["entries"]["tickmark"],
+            "xrefs": wp["entries"]["xref"]}  # fmt: skip
 
 
 @router.get("/engagements/{engagement_id}/workpaper")
@@ -209,6 +238,8 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
                         status_code=400, detail=f"temuan {data['finding_ref']} tidak ada"
                     )
             data["tb_upload_id"] = str(tb_id)
+        if body.kind in ("tickmark_legend", "tickmark", "xref"):
+            ref = _check_tickmark(entries, body.kind, ref, data)
         if body.kind == "je_test":
             run_id = latest_gl_run_id(conn, tenant.id, engagement_id)
             if not run_id:
@@ -248,6 +279,45 @@ def add_entry(engagement_id: uuid.UUID, body: EntryIn, conn: Conn, tenant: Curre
             result={"entry_id": row["id"], "data": data},
         )
     return row
+
+
+def _check_tickmark(entries: list[dict], kind: str, ref: str | None, data: dict) -> str:
+    """A3 server-side checks (targets exist, symbols in the legend, legend symbol not in use);
+    returns the ref to store (xrefs are auto-numbered). Raises HTTPException."""
+    cur = workpaper.current(entries)
+    lg = legend(workpaper.latest(entries, "tickmark_legend"), cur["tickmark"])
+    if kind == "tickmark_legend":
+        sym = next((r for r in lg if r["symbol"] == ref), None)
+        if data["deleted"] and not sym:
+            raise HTTPException(status_code=404, detail=f"simbol {ref} tidak ada di legenda")
+        if data["deleted"] and sym["used"]:
+            raise HTTPException(
+                status_code=409, detail=f"simbol {ref} masih dipakai pada {sym['used']} tanda"
+            )
+        return ref
+    if kind == "tickmark":
+        if not target_exists(cur, ref):
+            raise HTTPException(status_code=400, detail=f"{ref} belum ada di KKP")
+        if data["deleted"] and not any(e["ref"] == ref for e in cur["tickmark"]):
+            raise HTTPException(status_code=404, detail=f"belum ada tanda pada {ref}")
+        unknown = [s for s in data["symbols"] if s not in {r["symbol"] for r in lg}]
+        if unknown:
+            raise HTTPException(
+                status_code=400, detail=f"simbol belum ada di legenda: {', '.join(unknown)}"
+            )
+        return ref
+    # xref
+    if ref and not any(e["ref"] == ref for e in cur["xref"]):
+        raise HTTPException(status_code=404, detail=f"referensi silang {ref} tidak ada")
+    if not data["deleted"]:
+        for end in ("from_ref", "to_ref"):
+            if not target_exists(cur, data[end]):
+                raise HTTPException(status_code=400, detail=f"{data[end]} belum ada di KKP")
+        pair = (data["from_ref"], data["to_ref"])
+        if any((x["data"]["from_ref"], x["data"]["to_ref"]) == pair and x["ref"] != ref
+               for x in cur["xref"]):  # fmt: skip
+            raise HTTPException(status_code=409, detail="referensi silang ini sudah ada")
+    return ref or workpaper.next_ref(entries, "xref")
 
 
 @router.get("/engagements/{engagement_id}/adjusted-tb")
@@ -327,6 +397,7 @@ def get_lead_sheets_xlsx(engagement_id: uuid.UUID, conn: Conn, tenant: CurrentTe
         ls,
         {**ls, "generated_at": datetime.now(UTC).isoformat(timespec="seconds")},
         list_evidence(conn, engagement_id, {"fs_line"}),
+        tickmarks_for_export(conn, tenant.id, engagement_id),
     )  # fmt: skip
     with conn.transaction():
         db.log_action(

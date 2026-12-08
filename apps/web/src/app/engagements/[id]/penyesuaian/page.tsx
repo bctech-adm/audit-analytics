@@ -5,6 +5,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { TickMarks, useHashTarget } from "@/components/tickmarks";
 import { ErrorBox, Hash, StatusLine } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { ADJ_TYPES, type DraftLine, emptyLine, lineError, lineTotals, toDraft, toLines } from "@/lib/adjustments";
@@ -32,6 +33,7 @@ export default function AdjustmentsPage() {
       .catch((e) => setError(errorText(e)));
   }, [id]);
   useEffect(load, [load]);
+  useHashTarget(!!wp && !!tb);
 
   async function save(data: AdjustmentData, ref: string | null) {
     setBusy(true);
@@ -102,10 +104,13 @@ export default function AdjustmentsPage() {
             <tbody>
               {entries.map((e: WpEntry<AdjustmentData>) =>
                 e.data.lines.map((l, i) => (
-                  <tr key={`${e.ref}-${i}`}>
+                  <tr key={`${e.ref}-${i}`} id={i === 0 ? `adjustment:${e.ref}` : undefined}>
                     {i === 0 && (
                       <>
-                        <td rowSpan={e.data.lines.length} className="mono">{e.ref}</td>
+                        <td rowSpan={e.data.lines.length}>
+                          <div className="mono">{e.ref}</div>
+                          <TickMarks eid={id} wp={wp} target={`adjustment:${e.ref}`} />
+                        </td>
                         <td rowSpan={e.data.lines.length}>{e.data.reason}</td>
                       </>
                     )}

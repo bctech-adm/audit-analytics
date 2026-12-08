@@ -1,14 +1,26 @@
 # Progress
 
 ## Current
-**Done (2026-12-08, branch `feat/je-testing`) - C6 partner portfolio (batch 5 complete):**
+**Done (2026-12-08) - A3 tick marks & cross-references (batch 6 complete), branch `feat/tickmarks`, not committed yet:**
+- DB `0018_tickmarks.sql`: wp_entries kinds `tickmark_legend`, `tickmark`, `xref` (insert-only, lock trigger applies)
+- Engine `audit_engine/tickmarks.py` (pure: DEFAULT_LEGEND ✓ Σ ↔ ⊗, `parse_target` "kind:ref", `legend()` overlay + usage, `backlinks()`); `reports/tickmarks.py` (marks text + legend/xref section); KKP JE gets a "Tick mark" column on JE-4/5/6 + legend/xrefs on "Legenda" (row 17+); lead sheets get the column on LS-0, marks on each LS-n and a "Legenda" sheet
+- API: `POST /workpaper` accepts the 3 kinds with server checks (target exists, symbols in legend, legend symbol in use → 409, xref duplicate → 409); `GET /workpaper` adds `legend` + `backlinks`; marks/xrefs count in `state_hash`; docs API.md, DATA-MODEL.md, DECISIONS.md
+- Web: `/engagements/[id]/tickmark` (mark editor, xrefs, legend CRUD, lists), inline `<TickMarks>` on JE-4/5/6 rows, lead-sheet lines and adjustments with clickable → / ← refs (`#kind:ref` switches KKP tab and scrolls), dashboard button
+- Verified: make lint exit 0; make test exit 0: engine 324, api 31 unit, worker 8, web 57; tsc OK; API integration 38 passed twice on throwaway Postgres 17 (new `test_tickmarks_legend_xrefs_and_kkp`); make build + up, 0018 applied, `scripts/smoke.py` OK, live `/workpaper` legend = defaults, `lead-sheets.xlsx` 200, web `/tickmark` 200. No marks written to local data (insert-only)
+- **Next:** review `git diff apps/worker/uv.lock` (still unexplained), commit A3 (`feat: tick marks & cross-references (A3)`), push + PR. ROADMAP batches 1-6 then all done; pick the next roadmap item with the user
+
+**Done (2026-12-08) - repo on GitHub + dependency cleanup:**
+- Remote `origin` = github.com/bctech-adm/audit-analytics; PR #13 (`feat/je-testing`, batches 1-5 incl. C6) merged; Dependabot PRs #1-#8, #10-#12 merged, #9 (TypeScript 7) closed with ignore; PR #14 (`chore/deps-sync`) merged: `@types/node` back to 22.20.7, dependabot ignores semver-major for `@types/node` + `typescript`, api `rq>=3.0.1` / `redis>=8.2.0`. CI on main green
+- Open item: `apps/worker/uv.lock` shows as modified locally after the merges (probably re-resolved by `uv` because Dependabot bumped `apps/worker/pyproject.toml` without updating the lock). Not inspected (lockfile reads are denied); review with `git diff apps/worker/uv.lock` and commit if it only reflects the pyproject bumps
+
+
+**Done (2026-12-08) - C6 partner portfolio (batch 5 complete):**
 - DB `0017_report_date.sql`: nullable `engagements.report_date` (POST/PATCH, logged `engagement.update`)
 - Engine `audit_engine/portfolio.py`: pure `summarize()` (papers done/in progress/total, open notes, JE sign-off level 0..3, days to report) over the C4 index rows
 - API `routes/portfolio.py`: `GET /portfolio` (member-scoped, read-only, reuses `get_index` per engagement); docs API.md, DATA-MODEL.md, DECISIONS.md
 - Web: `/portofolio` page (counts per stage, table with KKP progress → `/indeks`, sign-off, notes, report date, days left; ≤14 days / overdue highlighted), nav link, "Tanggal laporan auditor" field in the engagement editor + header
 - Verified: make lint exit 0; make test exit 0: engine 320, api 30 unit, worker 8, web 55; tsc OK; API integration 37 passed twice + worker 16 on throwaway Postgres 17 (extended `test_working_paper_index_counts_match`: PATCH report_date, portfolio row == index aggregates); make build + up, 0017 applied, `scripts/smoke.py` OK, live `/portfolio` 200 with 23 engagements and 0 mismatches vs each `/index`, web `/portofolio` 200
 
-- **Next:** batch 6 (B4, A3 polish) per docs/ROADMAP.md, or open a PR for `feat/je-testing` first
 
 **Done (2026-12-08) - C5 lock & archive:**
 - DB `0016_lock.sql`: engagement lock/archive columns; triggers (SQLSTATE `AA001`) freeze a locked engagement row and refuse new wp entries, evidence, runs and upload inserts/updates

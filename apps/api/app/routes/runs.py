@@ -21,7 +21,7 @@ from app import db
 from app.auth import Conn, CurrentTenant, Tenant
 from app.routes.templates import XLSX_MEDIA
 from app.routes.uploads import load_upload
-from app.routes.workpaper import build_workpaper, list_evidence
+from app.routes.workpaper import build_workpaper, list_evidence, tickmarks_for_export
 
 router = APIRouter()
 
@@ -175,6 +175,9 @@ def get_kkp_xlsx(run_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> Respon
         },
         workpaper=wp,
         evidence=list_evidence(conn, up["engagement_id"], {"je_test", "topside", "finding"})
+        if up["engagement_id"]
+        else None,
+        tickmarks=tickmarks_for_export(conn, tenant.id, up["engagement_id"])
         if up["engagement_id"]
         else None,
     )
