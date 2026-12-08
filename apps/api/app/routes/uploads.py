@@ -7,26 +7,32 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
-import polars as pl
 import psycopg
 from audit_engine.mapping.detector import suggest
-from audit_engine.mapping.reader import read_table, source_signature
+from audit_engine.mapping.journal_options import journal_choice, journal_options
+from audit_engine.mapping.layout import apply_layout, detect_layout
+from audit_engine.mapping.reader import read_grids, read_table, source_signature
 from audit_engine.templates.generator import read_marker
-from audit_engine.tests.registry import all_tests, required_roles
+from audit_engine.tests._contra import DEFAULTS as CONTRA_DEFAULTS
+from audit_engine.tests._contra import check_params as check_contra_params
+from audit_engine.tests.registry import all_tests, required_datasets, required_roles
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app import db, ingest, queue, storage
-from app.auth import Conn, CurrentTenant
+from app.auth import Conn, CurrentTenant, Tenant
+from app.routes.engagements import MAP_KEYS, load_engagement, screening_params
 from app.routes.templates import load_template
 
 router = APIRouter()
 
 SAMPLE_ROWS = 20
+PREVIEW_ROWS = 40  # raw file rows shown to pick the header row
+EXCLUDED_CAP = 200
 PUBLIC_COLS = (
     "id, filename, template_id, source_kind, status, file_sha256, file_size, dataset_sha256,"
-    " row_count, error, created_at, updated_at, headers"
+    " row_count, error, created_at, updated_at, headers, engagement_id, layout"
 )
 AUDITABLE = {"ingested", "done", "failed"}
 
@@ -39,19 +45,31 @@ class MappingRule(BaseModel):
 
 class MappingIn(BaseModel):
     rules: list[MappingRule]
-    confirmed_by: str = Field(min_length=1)
+    confirmed_by: str | None = None  # ignored for logged-in users (their name is used)
+    # the auditor read the warning that the chosen journal grouping balances clearly worse
+    accept_poor_journal: bool = False
+
+
+class LayoutIn(BaseModel):
+    sheet: str
+    header_row: int | None = Field(default=None, ge=1)  # None = detect
+    skip: list[dict] | None = None  # None = suggest for this header
+    fill_down: list[str] = []
 
 
 class AuditIn(BaseModel):
     test_codes: list[str] | None = None
     params: dict[str, dict] = {}
+    # auxiliary datasets by name -> upload id, e.g. {"tb": <trial-balance upload>}
+    datasets: dict[str, uuid.UUID] = {}
 
 
-def load_upload(conn: psycopg.Connection, tenant_id: uuid.UUID, upload_id: uuid.UUID) -> dict:
+def load_upload(conn: psycopg.Connection, tenant: Tenant, upload_id: uuid.UUID) -> dict:
+    member, args = tenant.engagement_clause("engagement_id", allow_null=True)
     row = conn.execute(
         f"SELECT {PUBLIC_COLS}, tenant_id, file_path, source_signature, mapping_profile_id"
-        " FROM uploads WHERE id = %s AND tenant_id = %s",
-        (upload_id, tenant_id),
+        f" FROM uploads WHERE id = %s AND tenant_id = %s{member}",
+        (upload_id, tenant.id, *args),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="upload not found")
@@ -71,9 +89,12 @@ def load_profile(conn: psycopg.Connection, profile_id) -> dict:
 
 
 def latest_profile(conn: psycopg.Connection, tenant_id, template_id, signature) -> dict | None:
+    # only mappings that passed validation: a failed attempt must not prefill the next upload
     row = conn.execute(
-        "SELECT id FROM mapping_profiles WHERE tenant_id = %s AND template_id = %s"
-        " AND source_signature = %s ORDER BY created_at DESC, id LIMIT 1",
+        "SELECT id FROM mapping_profiles p WHERE tenant_id = %s AND template_id = %s"
+        " AND source_signature = %s AND EXISTS (SELECT 1 FROM uploads u"
+        " WHERE u.mapping_profile_id = p.id AND u.dataset_sha256 IS NOT NULL)"
+        " ORDER BY created_at DESC, id LIMIT 1",
         (tenant_id, template_id, signature),
     ).fetchone()
     return load_profile(conn, row["id"]) if row else None
@@ -87,6 +108,7 @@ def latest_validation(conn: psycopg.Connection, upload_id, cap: int | None = Non
     ).fetchone()
     if not log:
         return None
+    log["result"].pop("excluded", None)  # audit-trail detail, not part of the summary
     attempt = log["result"]["attempt"]
     sql = (
         "SELECT row_index, field, severity, message FROM validation_results"
@@ -98,16 +120,38 @@ def latest_validation(conn: psycopg.Connection, upload_id, cap: int | None = Non
     return {**log["result"], "issues": issues}
 
 
+def read_frame(upload: dict, grids: dict) -> tuple:
+    """(df, excluded rows, sheet) of the stored file read with the upload's layout."""
+    layout = upload["layout"]
+    if layout is None:
+        return read_table(Path(upload["file_path"])), [], next(iter(grids), "")
+    read = apply_layout(grids[layout["sheet"]], layout)
+    return read.df, read.excluded, layout["sheet"]
+
+
 def build_upload(
-    conn: psycopg.Connection, upload: dict, template: dict, df: pl.DataFrame | None = None
+    conn: psycopg.Connection, upload: dict, template: dict, grids: dict | None = None
 ) -> dict:
-    """Full `Upload` response (docs/API.md GET /uploads/{id})."""
-    if df is None:
-        df = read_table(Path(upload["file_path"]))
-    sample = df.head(SAMPLE_ROWS).to_dicts()
+    """Full `Upload` response (docs/API.md GET /uploads/{id}). grids: read_grids() if at hand."""
+    if grids is None:
+        grids, _ = read_grids(upload["file_path"])
+    df, excluded, sheet = read_frame(upload, grids)
+    suggestions = suggest(upload["headers"], df.to_dicts(), template["fields"])
     out = {k: upload[k] for k in PUBLIC_COLS.replace(" ", "").split(",")}
-    out["sample_rows"] = sample
-    out["suggestions"] = [asdict(s) for s in suggest(upload["headers"], sample, template["fields"])]
+    out["sample_rows"] = df.head(SAMPLE_ROWS).to_dicts()
+    out["suggestions"] = [asdict(s) for s in suggestions]
+    out["file_preview"] = {
+        "sheets": list(grids),
+        "rows": grids.get(sheet, [])[:PREVIEW_ROWS],
+        "kept_rows": df.height,
+        "excluded": {
+            "count": len(excluded),
+            "by_reason": ingest.excluded_summary(excluded)["by_reason"],
+            "rows": excluded[:EXCLUDED_CAP],
+        },
+    }
+    editable = upload["status"] in ("uploaded", "mapping")
+    out["journal_options"] = journal_options(df, suggestions) if editable else []
     out["profile"] = latest_profile(
         conn, upload["tenant_id"], upload["template_id"], upload["source_signature"]
     )
@@ -124,8 +168,11 @@ def create_upload(
     tenant: CurrentTenant,
     file: Annotated[UploadFile, File()],
     template_id: Annotated[uuid.UUID, Form()],
+    engagement_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> dict:
     tpl = load_template(conn, tenant.id, template_id)
+    if engagement_id:
+        load_engagement(conn, tenant, engagement_id)  # 404 unless it is this tenant's
     upload_id = uuid.uuid4()
     try:
         ext = storage.file_ext(file.filename)
@@ -134,17 +181,19 @@ def create_upload(
         raise HTTPException(status_code=400, detail=str(e)) from e
     try:
         try:
-            df = read_table(path)
+            grids, delimiter = read_grids(path)
+            layout = detect_layout(grids, delimiter, tpl["fields"], pdf=ext == ".pdf")
+            read = apply_layout(grids[layout["sheet"]], layout)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=f"unreadable file: {e}") from e
-        headers = list(df.columns)
+        headers = list(read.df.columns)
         marker = read_marker(path)
         source_kind = "template" if marker and marker[0] == tpl["code"] else "raw"
         with conn.transaction():
             conn.execute(
                 "INSERT INTO uploads (id, tenant_id, template_id, filename, source_kind, status,"
-                " file_sha256, file_path, file_size, headers, source_signature)"
-                " VALUES (%s,%s,%s,%s,%s,'uploaded',%s,%s,%s,%s,%s)",
+                " file_sha256, file_path, file_size, headers, source_signature, engagement_id,"
+                " layout) VALUES (%s,%s,%s,%s,%s,'uploaded',%s,%s,%s,%s,%s,%s,%s)",
                 (
                     upload_id,
                     tenant.id,
@@ -156,6 +205,8 @@ def create_upload(
                     size,
                     Jsonb(headers),
                     source_signature(headers),
+                    engagement_id,
+                    Jsonb(layout),
                 ),
             )
             db.log_action(
@@ -164,46 +215,113 @@ def create_upload(
                 actor=tenant.actor,
                 tenant_id=tenant.id,
                 upload_id=upload_id,
-                params={"filename": file.filename, "size": size, "template_id": str(tpl["id"])},
+                params={
+                    "filename": file.filename,
+                    "size": size,
+                    "template_id": str(tpl["id"]),
+                    "engagement_id": str(engagement_id) if engagement_id else None,
+                },
                 result={
                     "file_sha256": file_sha256,
                     "source_kind": source_kind,
-                    "row_count_raw": df.height,
+                    "row_count_raw": read.df.height,
                     "headers": headers,
+                    "layout": layout,
                 },
             )
     except BaseException:
         storage.discard(path)
         raise
-    return build_upload(conn, load_upload(conn, tenant.id, upload_id), tpl, df)
+    return build_upload(conn, load_upload(conn, tenant, upload_id), tpl, grids)
 
 
 @router.get("/uploads")
-def list_uploads(conn: Conn, tenant: CurrentTenant) -> list[dict]:
-    return conn.execute(
+def list_uploads(
+    conn: Conn, tenant: CurrentTenant, engagement_id: uuid.UUID | None = None
+) -> list[dict]:
+    sql = (
         "SELECT id, filename, template_id, source_kind, status, file_sha256, dataset_sha256,"
-        " row_count, created_at FROM uploads WHERE tenant_id = %s ORDER BY created_at DESC, id",
-        (tenant.id,),
-    ).fetchall()
+        " row_count, created_at, engagement_id FROM uploads WHERE tenant_id = %s"
+    )
+    member, member_args = tenant.engagement_clause("engagement_id", allow_null=True)
+    sql += member
+    args: list = [tenant.id, *member_args]
+    if engagement_id:
+        sql += " AND engagement_id = %s"
+        args.append(engagement_id)
+    return conn.execute(sql + " ORDER BY created_at DESC, id", args).fetchall()
 
 
 @router.get("/uploads/{upload_id}")
 def get_upload(upload_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
-    up = load_upload(conn, tenant.id, upload_id)
+    up = load_upload(conn, tenant, upload_id)
     return build_upload(conn, up, load_template(conn, tenant.id, up["template_id"]))
+
+
+@router.post("/uploads/{upload_id}/layout")
+def set_layout(upload_id: uuid.UUID, body: LayoutIn, conn: Conn, tenant: CurrentTenant) -> dict:
+    """Correct the suggested layout before the mapping is confirmed. Resets the mapping."""
+    up = load_upload(conn, tenant, upload_id)
+    tpl = load_template(conn, tenant.id, up["template_id"])
+    path = Path(up["file_path"])
+    try:
+        grids, delimiter = read_grids(path)
+        pdf = path.suffix.lower() == ".pdf"
+        layout = detect_layout(grids, delimiter, tpl["fields"], body.sheet, body.header_row, pdf)
+        if body.skip is not None:
+            layout["skip"] = body.skip
+        layout["fill_down"] = body.fill_down
+        headers = list(apply_layout(grids[layout["sheet"]], layout).df.columns)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    with conn.transaction():
+        locked = conn.execute(
+            "SELECT status, layout FROM uploads WHERE id = %s FOR UPDATE", (upload_id,)
+        ).fetchone()
+        if locked["status"] not in ("uploaded", "mapping"):
+            raise HTTPException(status_code=409, detail=f"upload status is {locked['status']}")
+        conn.execute(
+            "UPDATE uploads SET layout = %s, headers = %s, source_signature = %s,"
+            " mapping_profile_id = NULL, status = 'uploaded', error = NULL, updated_at = now()"
+            " WHERE id = %s",
+            (Jsonb(layout), Jsonb(headers), source_signature(headers), upload_id),
+        )
+        db.log_action(
+            conn,
+            action="layout.update",
+            actor=tenant.actor,
+            tenant_id=up["tenant_id"],
+            upload_id=upload_id,
+            params={"before": locked["layout"], "after": layout},
+            result={"headers": headers},
+        )
+    return build_upload(conn, load_upload(conn, tenant, upload_id), tpl, grids)
 
 
 @router.post("/uploads/{upload_id}/mapping")
 def confirm_mapping(
     upload_id: uuid.UUID, body: MappingIn, conn: Conn, tenant: CurrentTenant
 ) -> dict:
-    up = load_upload(conn, tenant.id, upload_id)
+    body.confirmed_by = tenant.person(body.confirmed_by)
+    up = load_upload(conn, tenant, upload_id)
     if up["status"] not in ("uploaded", "mapping"):
         raise HTTPException(status_code=409, detail=f"upload status is {up['status']}")
     tpl = load_template(conn, tenant.id, up["template_id"])
     rules = [r.model_dump() for r in body.rules]
+    journal = None
     try:
         ingest.check_rules(rules, up["headers"], [f["key"] for f in tpl["fields"]])
+        if any(r["transform"].get("kind") == "journal_key" for r in rules):
+            df = read_frame(up, read_grids(up["file_path"])[0])[0]
+            options = journal_options(df, suggest(up["headers"], df.to_dicts(), tpl["fields"]))
+            journal = journal_choice(rules, options)
+            journal["accepted_poor"] = journal["poor"] and body.accept_poor_journal
+            if journal["poor"] and not body.accept_poor_journal:
+                raise ingest.BadRule(
+                    f"journal_no: method {journal['method']!r} leaves {journal['unbalanced']}"
+                    f" journals unbalanced against {journal['suggested_unbalanced']} for the"
+                    " suggested option; set accept_poor_journal to keep it"
+                )
     except ingest.BadRule as e:
         with conn.transaction():
             db.log_action(
@@ -212,7 +330,7 @@ def confirm_mapping(
                 actor=tenant.actor,
                 tenant_id=up["tenant_id"],
                 upload_id=up["id"],
-                params={"rules": rules, "confirmed_by": body.confirmed_by},
+                params={"rules": rules, "confirmed_by": body.confirmed_by, "journal": journal},
                 result={"status": "rejected", "error": str(e)},
             )
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -224,6 +342,7 @@ def confirm_mapping(
             rules=rules,
             confirmed_by=body.confirmed_by,
             actor=tenant.actor,
+            journal=journal,
         )
     except ingest.BadRule as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -235,7 +354,7 @@ def confirm_mapping(
 
 @router.get("/uploads/{upload_id}/validation")
 def get_validation(upload_id: uuid.UUID, conn: Conn, tenant: CurrentTenant) -> dict:
-    load_upload(conn, tenant.id, upload_id)
+    load_upload(conn, tenant, upload_id)
     v = latest_validation(conn, upload_id)
     if v is None:
         raise HTTPException(status_code=404, detail="upload has not been validated")
@@ -251,7 +370,7 @@ def get_rows(
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
     row_index: str | None = None,
 ) -> dict:
-    load_upload(conn, tenant.id, upload_id)
+    load_upload(conn, tenant, upload_id)
     total = conn.execute(
         "SELECT count(*)::int AS n FROM raw_rows WHERE upload_id = %s", (upload_id,)
     ).fetchone()["n"]
@@ -274,16 +393,52 @@ def get_rows(
     return {"total": total, "rows": rows}
 
 
+def latest_dataset(conn: psycopg.Connection, tenant_id, engagement_id, template_code: str):
+    """Most recent ingested upload of a template in an engagement (id or None)."""
+    row = conn.execute(
+        "SELECT u.id FROM uploads u JOIN templates t ON t.id = u.template_id"
+        " WHERE u.tenant_id = %s AND u.engagement_id = %s AND t.code = %s"
+        " AND u.dataset_sha256 IS NOT NULL ORDER BY u.created_at DESC, u.id LIMIT 1",
+        (tenant_id, engagement_id, template_code),
+    ).fetchone()
+    return row["id"] if row else None
+
+
+def dataset_spec(conn: psycopg.Connection, tenant: Tenant, upload_id) -> dict:
+    """Pin an auxiliary dataset by its verified hash + the roles of its template."""
+    aux = load_upload(conn, tenant, upload_id)
+    tenant_id = tenant.id
+    if not aux["dataset_sha256"]:
+        raise HTTPException(status_code=409, detail=f"dataset {upload_id} is not ingested")
+    tpl = load_template(conn, tenant_id, aux["template_id"])
+    return {
+        "upload_id": str(aux["id"]),
+        "dataset_sha256": aux["dataset_sha256"],
+        "template_code": tpl["code"],
+        "roles": tpl["roles"],
+    }
+
+
 @router.post("/uploads/{upload_id}/audit", status_code=202)
 def enqueue_audit(
     upload_id: uuid.UUID, conn: Conn, tenant: CurrentTenant, body: AuditIn | None = None
 ) -> dict:
     body = body or AuditIn()
-    up = load_upload(conn, tenant.id, upload_id)
+    up = load_upload(conn, tenant, upload_id)
     if up["status"] not in AUDITABLE or not up["dataset_sha256"]:
         raise HTTPException(status_code=409, detail=f"upload status is {up['status']}")
     tpl = load_template(conn, tenant.id, up["template_id"])
-    codes = body.test_codes if body.test_codes is not None else tpl["default_tests"]
+    eng = load_engagement(conn, tenant, up["engagement_id"]) if up["engagement_id"] else None
+    aux_ids = dict(body.datasets)
+    if eng and tpl["code"] == "general-ledger" and "tb" not in aux_ids:
+        tb = latest_dataset(conn, tenant.id, eng["id"], "trial-balance")
+        if tb:
+            aux_ids["tb"] = tb
+    codes = body.test_codes if body.test_codes is not None else list(tpl["default_tests"])
+    if body.test_codes is None and "tb" in aux_ids and tpl["code"] == "general-ledger":
+        codes.append("tb_rollforward")
+    if body.test_codes is None and eng and tpl["code"] == "general-ledger":
+        codes.append("contra_accounts")
     if not codes:
         raise HTTPException(status_code=400, detail="no test codes")
     known = set(all_tests())
@@ -295,6 +450,34 @@ def enqueue_audit(
             raise HTTPException(
                 status_code=400, detail=f"test {code} needs roles missing in template: {missing}"
             )
+        absent = [n for n in required_datasets(code) if n not in aux_ids]
+        if absent:
+            raise HTTPException(status_code=400, detail=f"test {code} needs datasets: {absent}")
+    needed = {n for c in codes for n in required_datasets(c)}
+    datasets = {n: dataset_spec(conn, tenant, aux_ids[n]) for n in sorted(needed)}
+    for code in ("je_risk_screening", "contra_accounts"):
+        if set(MAP_KEYS) & set(body.params.get(code, {})):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{code}: {', '.join(MAP_KEYS)} come from the engagement's confirmed account map",
+            )
+    params = dict(body.params)
+    if eng and "je_risk_screening" in codes:
+        params["je_risk_screening"] = {
+            **screening_params(eng),
+            **body.params.get("je_risk_screening", {}),
+        }
+    if eng and "contra_accounts" in codes:  # same settings as K11 of the same run
+        resolved = params.get("je_risk_screening") or screening_params(eng)
+        params["contra_accounts"] = {
+            **{k: resolved[k] for k in CONTRA_DEFAULTS if k in resolved},
+            **body.params.get("contra_accounts", {}),
+        }
+    try:
+        for code in ("je_risk_screening", "contra_accounts"):
+            check_contra_params(params.get(code, {}))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     run_id = uuid.uuid4()
     with conn.transaction():
         locked = conn.execute(
@@ -303,9 +486,17 @@ def enqueue_audit(
         if locked["status"] not in AUDITABLE:
             raise HTTPException(status_code=409, detail=f"upload status is {locked['status']}")
         conn.execute(
-            "INSERT INTO audit_runs (id, tenant_id, upload_id, test_codes, params, roles, status)"
-            " VALUES (%s,%s,%s,%s,%s,%s,'queued')",
-            (run_id, tenant.id, upload_id, Jsonb(codes), Jsonb(body.params), Jsonb(tpl["roles"])),
+            "INSERT INTO audit_runs (id, tenant_id, upload_id, test_codes, params, roles,"
+            " datasets, status) VALUES (%s,%s,%s,%s,%s,%s,%s,'queued')",
+            (
+                run_id,
+                tenant.id,
+                upload_id,
+                Jsonb(codes),
+                Jsonb(params),
+                Jsonb(tpl["roles"]),
+                Jsonb(datasets),
+            ),
         )
         conn.execute(
             "UPDATE uploads SET status = 'processing', error = NULL, updated_at = now()"
@@ -319,7 +510,12 @@ def enqueue_audit(
             tenant_id=tenant.id,
             upload_id=upload_id,
             run_id=run_id,
-            params={"test_codes": codes, "params": body.params, "roles": tpl["roles"]},
+            params={
+                "test_codes": codes,
+                "params": params,
+                "roles": tpl["roles"],
+                "datasets": datasets,
+            },
             result={"run_id": str(run_id), "status": "queued"},
         )
     # Enqueue only after commit so the worker always finds the run row.

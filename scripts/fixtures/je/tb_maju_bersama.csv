@@ -1,0 +1,17 @@
+No Akun,Nama Akun,Saldo Awal,Saldo Akhir
+1101,Kas dan Setara Kas,1500000000,1609400000
+1201,Piutang Usaha,2100000000,4697750000
+1209,Cadangan Kerugian Penurunan Nilai Piutang,-150000000,-450000000
+1301,Persediaan,900000000,1312780000
+1509,Akumulasi Penyusutan,-1200000000,-1287345000
+2101,Utang Usaha,-650000000,-967180000
+2201,Utang Gaji,0,-1234567000
+2301,Provisi Klaim Pelanggan,0,-125000000
+2401,Uang Muka Pelanggan,-800000000,-200000000
+3101,Ekuitas,-1700000000,-1700000000
+4101,Penjualan,0,-3247750000
+6105,Beban Jasa Konsultan,0,-155000000
+6201,Beban Gaji,0,1234567000
+6301,Beban Penyusutan,0,87345000
+6401,Beban CKPN,0,300000000
+6501,Beban Lain-lain,0,125000000

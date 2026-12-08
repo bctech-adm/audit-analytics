@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db, ingest, storage
+from app import workpaper as wp
 from app.auth import get_conn
 from app.main import app
 from app.routes.runs import findings_csv
@@ -210,3 +211,139 @@ def test_health_and_auth_401_without_db():
         assert r.status_code == 401
     finally:
         app.dependency_overrides.clear()
+
+
+# --- working paper (pure) ---
+
+
+def test_workpaper_validation_and_result():
+    d = wp.validate_data("je_test", "SJ-0988", {"attributes": {"A": "✓", "B": "✗"}})
+    assert d["attributes"]["B"] == "✗" and d["deleted"] is False
+    assert wp.attribute_result(d["attributes"]) == "Pengecualian"
+    assert wp.attribute_result({k: "✓" for k in "ABCDE"}) == "Memuaskan"
+    assert wp.attribute_result({"A": "✓", "B": "N/A"}) == "Belum selesai"
+    with pytest.raises(ValueError):
+        wp.validate_data("je_test", "", {})
+    with pytest.raises(ValueError):
+        wp.validate_data("signoff", "boss", {})
+    with pytest.raises(ValueError):  # name/date are server-set, not typed
+        wp.validate_data("signoff", "manager", {"name": "x", "date": "2027-01-01"})
+    with pytest.raises(ValueError):  # unknown field rejected (extra=forbid)
+        wp.validate_data("finding", None, {"description": "x", "category": "Salah saji", "x": 1})
+    with pytest.raises(ValueError):
+        wp.validate_data("je_test", "J1", {"attributes": {"A": "yes"}})
+    assert wp.validate_data("checklist", "acc-1", {"status": "done"}) == {
+        "status": "done", "note": ""}  # fmt: skip
+    with pytest.raises(ValueError):  # N/A needs a reason
+        wp.validate_data("checklist", "acc-3", {"status": "na", "note": " "})
+
+
+def _e(i, kind, ref, data):
+    return {"id": i, "kind": kind, "ref": ref, "data": data}
+
+
+def test_workpaper_current_summary_and_hash():
+    f = {
+        "description": "x",
+        "category": "Indikasi kecurangan",
+        "misstatement": 200.0,
+        "status": "Terbuka",
+    }
+    entries = [
+        _e(1, "je_test", "J1", {"attributes": {"A": "✓"}, "snapshot": {"value": 10}}),
+        _e(2, "je_test", "J1", {"attributes": {"A": "✗"}, "snapshot": {"value": 10}}),
+        _e(3, "je_test", "J2", {"attributes": {}, "deleted": True}),
+        _e(4, "finding", "2", f),
+        _e(5, "finding", "10", {**f, "category": "Salah saji", "status": "Selesai"}),
+    ]
+    cur = wp.current(entries)
+    assert [e["id"] for e in cur["je_test"]] == [2]  # latest version, deleted dropped
+    assert [e["ref"] for e in cur["finding"]] == ["2", "10"]  # numeric ref order
+    s = wp.summary(cur)
+    assert (s["je_tested"], s["je_exceptions"], s["findings_open"], s["fraud_indications"]) == (
+        1,
+        1,
+        1,
+        1,
+    )
+    assert s["misstatement_total"] == 400.0 and s["je_tested_value"] == 10
+    assert wp.next_ref(entries, "finding") == "11"
+    h = wp.state_hash(cur, "run-1")
+    assert h == wp.state_hash(wp.current(entries + [_e(6, "signoff", "senior", {})]), "run-1")
+    ck = _e(8, "checklist", "acc-1", {"status": "done", "note": ""})
+    assert h == wp.state_hash(wp.current(entries + [ck]), "run-1")  # C1 does not stale sign-offs
+    assert h != wp.state_hash(wp.current(entries + [_e(7, "finding", "2", f)]), "run-1")
+    assert h != wp.state_hash(cur, "run-2")
+
+
+def test_signoff_rules():
+    def so(ref, user, stale=False):
+        return {"ref": ref, "data": {"user_id": user}, "stale": stale}
+
+    err = wp.signoff_error
+    assert err("prepared", "staff", "u1", []) is None
+    assert err("prepared", "admin", "u1", [])[0] == 403  # admins never sign
+    assert err("senior", "staff", "u2", [so("prepared", "u1")])[0] == 403
+    assert err("partner", "manager", "u3", [])[0] == 403
+    # order: reviewed needs a fresh prepared, approved needs a fresh reviewed too
+    assert err("manager", "manager", "u2", [])[0] == 409
+    assert err("manager", "manager", "u2", [so("prepared", "u1", stale=True)])[0] == 409
+    assert err("manager", "manager", "u2", [so("prepared", "u1")]) is None
+    assert err("partner", "partner", "u3", [so("prepared", "u1")])[0] == 409
+    done = [so("prepared", "u1"), so("senior", "u2")]
+    assert err("partner", "partner", "u3", done) is None
+    # the preparer cannot also review/approve; re-signing the own slot is fine
+    assert err("partner", "partner", "u1", done)[0] == 409
+    assert err("prepared", "staff", "u1", done) is None
+    # a stale sign-off does not block its signer from another slot
+    assert err("manager", "manager", "u1", [so("prepared", "u9"), so("senior", "u1", True)]) is None
+    # approval is refused while review notes are open; lower levels are not
+    assert err("partner", "partner", "u3", done, open_notes=1)[0] == 409
+    assert err("senior", "senior", "u2", [so("prepared", "u1")], open_notes=1) is None
+
+
+def test_review_note_rules():
+    def note(status, opened_by="rev"):
+        return {"data": {"status": status, "opened_by": opened_by}}
+
+    err = wp.review_note_error
+    assert err(None, "open", "staff", "u1") is None
+    assert err(None, "closed", "partner", "u1")[0] == 400  # a new note starts open
+    assert err(note("open"), "answered", "staff", "prep") is None  # anyone may answer
+    # closing / reopening / writing on a closed note: opener or manager+ only
+    assert err(note("answered"), "closed", "staff", "prep")[0] == 403
+    assert err(note("answered"), "closed", "senior", "rev") is None
+    assert err(note("answered"), "closed", "manager", "other") is None
+    assert err(note("closed"), "open", "senior", "prep")[0] == 403
+    assert err(note("closed"), "closed", "staff", "prep")[0] == 403
+    assert err(note("closed"), "open", "partner", "x") is None
+    cur = {"review_note": [{"data": {"status": s}} for s in ("open", "answered", "closed")]}
+    assert wp.open_notes(cur) == 2
+    data = {"target_ref": "je4", "text": "Lampirkan faktur", "status": "open"}
+    assert wp.validate_data("review_note", None, data) == data
+    with pytest.raises(ValueError):
+        wp.validate_data("review_note", None, {**data, "target_ref": "xx"})
+    with pytest.raises(ValueError):
+        wp.validate_data("review_note", None, {**data, "text": ""})
+
+
+def test_adjustment_validation_and_numbering():
+    data = {"type": "AJE", "reason": "Akrual gaji Desember",
+            "lines": [{"account": " 6101 ", "debit": 250}, {"account": "2103", "credit": 250}]}  # fmt: skip
+    out = wp.validate_data("adjustment", None, data)
+    assert out["lines"][0] == {"account": "6101", "debit": 250.0, "credit": 0.0}
+    assert out["finding_ref"] == "" and out["deleted"] is False
+    with pytest.raises(ValueError, match="tidak seimbang"):
+        wp.validate_data("adjustment", None, {**data, "lines": data["lines"][:1] * 2})
+    with pytest.raises(ValueError):
+        wp.validate_data("adjustment", None, {**data, "type": "XJE"})
+    # a deleted version need not balance (it only removes the entry)
+    wp.validate_data("adjustment", "AJE-1", {**data, "lines": [], "deleted": True})
+
+    def e(ref):
+        return {"kind": "adjustment", "ref": ref}
+
+    entries = [e("AJE-1"), e("AJE-2"), e("RJE-1"), {"kind": "finding", "ref": "7"}]
+    assert wp.next_adjustment_ref(entries, "AJE") == "AJE-3"
+    assert wp.next_adjustment_ref(entries, "PAJE") == "PAJE-1"
+    assert sorted(["AJE-10", "AJE-2", "RJE-1"], key=wp._ref_key) == ["AJE-2", "AJE-10", "RJE-1"]

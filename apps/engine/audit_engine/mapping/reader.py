@@ -13,6 +13,8 @@ from pathlib import Path
 
 import polars as pl
 
+from audit_engine.mapping.pdf import read_pdf_grid
+
 
 def _cell_to_str(value: object) -> str | None:
     """Convert one raw cell to str; blank -> None."""
@@ -32,18 +34,28 @@ def _cell_to_str(value: object) -> str | None:
     return text if text.strip() else None
 
 
-def _read_csv_rows(path: Path) -> list[list[str | None]]:
+Grid = list[list[str | None]]  # sheet cells as strings, file row order, blank -> None
+
+
+def _decode_csv(path: Path) -> str:
     try:
-        text = path.read_bytes().decode("utf-8-sig")
+        return path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise ValueError(f"{path.name}: CSV must be UTF-8 encoded") from exc
-    first_line = next((ln for ln in text.splitlines() if ln.strip()), "")
-    delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+
+
+def _csv_rows(text: str, delimiter: str) -> Grid:
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     return [[_cell_to_str(c) for c in row] for row in reader]
 
 
-def _read_xlsx_rows(path: Path) -> list[list[str | None]]:
+def _read_csv_rows(path: Path) -> Grid:
+    text = _decode_csv(path)
+    first_line = next((ln for ln in text.splitlines() if ln.strip()), "")
+    return _csv_rows(text, ";" if first_line.count(";") > first_line.count(",") else ",")
+
+
+def _read_xlsx_rows(path: Path) -> Grid:
     from openpyxl import load_workbook
 
     wb = load_workbook(path, read_only=True, data_only=True)
@@ -54,8 +66,88 @@ def _read_xlsx_rows(path: Path) -> list[list[str | None]]:
         wb.close()
 
 
+def read_grids(path: str | Path) -> tuple[dict[str, Grid], str | None]:
+    """({sheet name: raw grid}, csv delimiter) for layout detection (mapping.layout).
+
+    XLSX: all visible sheets, delimiter None. PDF: one grid named "" (mapping.pdf). CSV: one grid named "", delimiter = the most
+    frequent of ',' ';' tab over the first 60 lines (titles above the header carry none).
+    """
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext == ".csv":
+        text = _decode_csv(p)
+        head = "\n".join(text.splitlines()[:60])
+        # ';' files use ',' as decimal separator: any line with >= 2 ';' settles it
+        semi = any(ln.count(";") >= 2 for ln in head.splitlines())
+        delimiter = ";" if semi else max(",\t", key=head.count)
+        return {"": _csv_rows(text, delimiter)}, delimiter
+    if ext == ".pdf":
+        return {"": read_pdf_grid(p)}, None
+    if ext != ".xlsx":
+        raise ValueError(f"unsupported file extension: {ext or '(none)'}")
+    from openpyxl import load_workbook
+
+    wb = load_workbook(p, read_only=True, data_only=True)
+    try:
+        return {
+            ws.title: [[_cell_to_str(c) for c in row] for row in ws.iter_rows(values_only=True)]
+            for ws in wb.worksheets
+            if ws.sheet_state == "visible"
+        }, None
+    finally:
+        wb.close()
+
+
+def read_grid(path: str | Path, sheet: str, delimiter: str | None) -> Grid:
+    """One grid of the file, read exactly as a stored layout says."""
+    p = Path(path)
+    if p.suffix.lower() == ".csv":
+        return _csv_rows(_decode_csv(p), delimiter or ",")
+    grids, _ = read_grids(p)
+    if sheet not in grids:
+        raise ValueError(f"sheet not found: {sheet!r}")
+    return grids[sheet]
+
+
+def first_row(grid: Grid) -> int | None:
+    """Index of the first row with any non-blank cell."""
+    return next((i for i, r in enumerate(grid) if any(c is not None for c in r)), None)
+
+
+def split_grid(grid: Grid, start: int) -> tuple[dict[str, int], list[tuple[int, list[str | None]]]]:
+    """({column name: cell position}, non-blank rows below header row ``start``).
+
+    Rows are (grid index, cells padded to equal width). Duplicate headers get a " (2)",
+    " (3)", ... suffix in file order.
+    """
+    header = grid[start]
+    width = max(len(r) for r in grid[start:])
+    rows = [
+        (i, r + [None] * (width - len(r)))
+        for i, r in enumerate(grid[start + 1 :], start + 1)
+        if any(c is not None for c in r)
+    ]
+    columns: dict[str, int] = {}
+    for i in range(width):
+        base = ((header[i] if i < len(header) else None) or "").strip()
+        if not base:
+            # unnamed column: drop if entirely empty, else give a stable name
+            if all(r[i] is None for _, r in rows):
+                continue
+            base = f"column_{i + 1}"
+        name, n = base, 1
+        while name in columns:
+            n += 1
+            name = f"{base} ({n})"
+        columns[name] = i
+    return columns, rows
+
+
 def read_table(path: str | Path) -> pl.DataFrame:
     """Read a .csv or .xlsx file into a DataFrame where every column is Utf8.
+
+    Layout-free: header = first non-blank row. Kept for uploads made before layouts existed
+    (uploads.layout is NULL); new uploads are read through mapping.layout.
 
     - CSV: auto-detect ',' or ';' separator; UTF-8 (with/without BOM).
     - XLSX: sheet named "Data" if present, else the first sheet; first row = headers.
@@ -67,40 +159,19 @@ def read_table(path: str | Path) -> pl.DataFrame:
     p = Path(path)
     ext = p.suffix.lower()
     if ext == ".csv":
-        rows = _read_csv_rows(p)
+        grid = _read_csv_rows(p)
     elif ext == ".xlsx":
-        rows = _read_xlsx_rows(p)
+        grid = _read_xlsx_rows(p)
     else:
         raise ValueError(f"unsupported file extension: {ext or '(none)'}")
-
-    # header row = first row that has any non-blank cell
-    start = next((i for i, r in enumerate(rows) if any(c is not None for c in r)), None)
+    start = first_row(grid)
     if start is None:
         raise ValueError("file has no header row")
-    header_cells = rows[start]
-    body = rows[start + 1 :]
-    width = max([len(header_cells), *(len(r) for r in body)])
-
-    def cell(row: list[str | None], i: int) -> str | None:
-        return row[i] if i < len(row) else None
-
-    names: list[str] = []
-    keep: list[int] = []
-    for i in range(width):
-        name = (cell(header_cells, i) or "").strip()
-        if not name:
-            # unnamed column: drop if entirely empty, else give a stable name
-            if all(cell(r, i) is None for r in body):
-                continue
-            name = f"column_{i + 1}"
-        names.append(name)
-        keep.append(i)
-    if len(set(names)) != len(names):
-        raise ValueError("duplicate column headers in file")
-
-    data_rows = [r for r in body if any(c is not None for c in r)]
-    cols = {n: [cell(r, i) for r in data_rows] for n, i in zip(names, keep, strict=True)}
-    return pl.DataFrame(cols, schema=dict.fromkeys(names, pl.Utf8))
+    columns, rows = split_grid(grid, start)
+    return pl.DataFrame(
+        {n: [r[i] for _, r in rows] for n, i in columns.items()},
+        schema=dict.fromkeys(columns, pl.Utf8),
+    )
 
 
 def source_signature(headers: list[str]) -> str:

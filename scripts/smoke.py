@@ -156,7 +156,93 @@ def main() -> None:
     run_actions = [e["action"] for e in runlog]
     check(run_actions.count("audit.test") == len(TESTS), "audit_log has audit.test x3")
     check("audit.run" in run_actions, "audit_log has audit.run")
-    print(f"SMOKE OK: {len(findings)} findings, {len(set(actions) | set(run_actions))} action types")
+    print(f"bank-statement OK: {len(findings)} findings, {len(set(actions) | set(run_actions))} action types")
+    smoke_je()
+    print("SMOKE OK")
+
+
+def ingest_suggested(template_id: str, path: Path, engagement_id: str) -> dict:
+    body, hdrs = multipart(
+        {"template_id": template_id, "engagement_id": engagement_id}, "file", path.name, path.read_bytes()
+    )
+    status, up = call("POST", "/uploads", body, hdrs)
+    check(status == 201, f"uploaded {path.name}")
+    rules = [
+        {"source_column": s["source_column"], "target_field": s["target_field"], "transform": s["transform"]}
+        for s in up["suggestions"]
+        if s["target_field"]
+    ]
+    _, res = call("POST", f"/uploads/{up['id']}/mapping", {"rules": rules, "confirmed_by": "smoke"})
+    check(res["status"] == "ingested", f"{path.name} ingested rows={res['row_count']}")
+    return {**res, "id": up["id"]}
+
+
+def smoke_je() -> None:
+    """Journal-entry testing E2E: numbers must equal the sample KKP (PT Maju Bersama)."""
+    je = ROOT / "scripts" / "fixtures" / "je"
+    _, tpls = call("GET", "/templates")
+    by_code = {t["code"]: t for t in tpls}
+    status, eng = call("POST", "/engagements", {
+        "client_name": "PT Maju Bersama (fiktif) — smoke",
+        "period_start": "2026-01-01",
+        "period_end": "2026-12-31",
+        "overall_materiality": 2_000_000_000,
+        "performance_materiality": 1_500_000_000,
+        "screening_params": {
+            "estimate_prefixes": ["1209", "2301"],
+            "unusual_users": ["dir01", "itadmin"],
+            "round_multiple": 100_000_000,
+            "account_pairs": [{"debit_prefix": "12", "credit_prefix": "6", "label": "Dr Piutang – Cr Beban"}],
+        },
+    })  # fmt: skip
+    check(status == 201, f"engagement created id={eng['id']}")
+    ingest_suggested(by_code["trial-balance"]["id"], je / "tb_maju_bersama.csv", eng["id"])
+    gl = ingest_suggested(by_code["general-ledger"]["id"], je / "gl_maju_bersama.csv", eng["id"])
+    status, run = call("POST", f"/uploads/{gl['id']}/audit", {})
+    check(status == 202, f"JE run enqueued run_id={run['run_id']}")
+    for _ in range(90):
+        _, r = call("GET", f"/runs/{run['run_id']}")
+        if r["status"] in ("done", "failed"):
+            break
+        time.sleep(1)
+    check(r["status"] == "done", f"JE run finished status={r['status']} error={r.get('error')}")
+    _, ov = call("GET", f"/engagements/{eng['id']}/overview")
+    s = {k: v["data"] for k, v in ov["summaries"].items()}
+    check(s["je_balance"]["journal_count"] == 13, "JE-2: 13 journals, balanced")
+    check(s["tb_rollforward"]["exception_count"] == 0, "JE-2: rollforward complete (0 differences)")
+    scr = s["je_risk_screening"]
+    check((scr["flagged_journals"], scr["priority_journals"]) == (7, 6), "JE-3: 7 journals >=1 criterion, 6 >=2")
+    con = s["contra_accounts"]
+    check(con["pair_count"] > 0 and bool(con["untestable"]), "JE-3B: contra pairs listed, rarity untestable on 13 journals")
+    status, xlsx = call("GET", f"/runs/{run['run_id']}/kkp.xlsx", raw=True)
+    with zipfile.ZipFile(io.BytesIO(xlsx)) as z:
+        wb = z.read("xl/workbook.xml").decode()
+    check(status == 200 and 'name="JE-3B"' in wb and 'name="JE-4"' in wb and 'name="Data_GL"' in wb, f"KKP workbook exported ({len(xlsx)} bytes)")
+
+    # phase 2: working paper entries (insert-only versions) + sign-off
+    def wp(kind, ref, data):
+        st, e = call("POST", f"/engagements/{eng['id']}/workpaper",
+                     {"kind": kind, "ref": ref, "data": data, "author": "smoke"})  # fmt: skip
+        check(st == 201, f"workpaper {kind} {e['ref']} saved")
+        return e
+
+    wp("je_test", "GJ-1010", {"attributes": {"A": "✗", "B": "✗", "C": "✗", "D": "N/A", "E": "✗"}})
+    wp("finding", None, {"journal_ref": "GJ-1010", "description": "Jurnal tanpa dokumen oleh itadmin",
+                         "category": "Indikasi kecurangan", "misstatement": 200_000_000})  # fmt: skip
+    # sign-off needs a logged-in user (A1): throwaway staff user on the team, then sign "prepared"
+    email = f"smoke-{int(time.time())}@demo.local"
+    _, u = call("POST", "/users", {"email": email, "name": "Smoke Staff", "role": "staff",
+                                   "password": "smoke-12345"})  # fmt: skip
+    call("PUT", f"/engagements/{eng['id']}/members", {"user_ids": [u["id"]]})
+    _, tok = call("POST", "/auth/login", {"email": email, "password": "smoke-12345"})
+    st, so = call("POST", f"/engagements/{eng['id']}/workpaper",
+                  {"kind": "signoff", "ref": "prepared", "data": {}},
+                  headers={"Authorization": f"Bearer {tok['token']}"})  # fmt: skip
+    check(st == 201 and so["data"]["name"] == "Smoke Staff", "sign-off by logged-in staff user")
+    _, w = call("GET", f"/engagements/{eng['id']}/workpaper")
+    check(w["summary"]["je_exceptions"] == 1 and w["summary"]["fraud_indications"] == 1,
+          "workpaper summary: 1 exception, 1 fraud indication")  # fmt: skip
+    check(w["entries"]["signoff"][0]["stale"] is False, "sign-off bound to current state hash")
 
 
 if __name__ == "__main__":

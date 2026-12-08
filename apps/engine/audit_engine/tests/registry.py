@@ -18,14 +18,19 @@ TestFn = Callable[[pl.DataFrame, dict, dict], list[Finding]]
 
 _REGISTRY: dict[str, TestFn] = {}
 _ROLES: dict[str, list[str]] = {}
+_DATASETS: dict[str, list[str]] = {}
 
 
-def register(code: str, roles: list[str]):
+def register(code: str, roles: list[str], datasets: list[str] | None = None):
+    """datasets: names of auxiliary datasets the test needs (e.g. ["tb"]). The engine hands
+    them to the test as ``params["_datasets"][name] = (df, roles)``."""
+
     def deco(fn: TestFn) -> TestFn:
         if code in _REGISTRY:
             raise ValueError(f"duplicate test code: {code}")
         _REGISTRY[code] = fn
         _ROLES[code] = roles
+        _DATASETS[code] = datasets or []
         return fn
 
     return deco
@@ -40,6 +45,10 @@ def get_test(code: str) -> TestFn:
 
 def required_roles(code: str) -> list[str]:
     return _ROLES.get(code, [])
+
+
+def required_datasets(code: str) -> list[str]:
+    return _DATASETS.get(code, [])
 
 
 def all_tests() -> list[str]:

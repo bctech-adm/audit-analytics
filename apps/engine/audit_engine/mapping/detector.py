@@ -17,6 +17,8 @@ from datetime import datetime
 
 from rapidfuzz import fuzz
 
+from audit_engine.mapping.transformer import ISO_DATE
+
 # Extend per domain; keys are canonical field keys, values are known aliases.
 SYNONYMS: dict[str, list[str]] = {
     "transaction_date": [
@@ -95,6 +97,43 @@ SYNONYMS: dict[str, list[str]] = {
         "mutasi",
     ],
     "balance": ["saldo", "balance", "saldo akhir", "running balance", "saldo berjalan"],
+    "journal_no": [
+        "no jurnal",
+        "nomor jurnal",
+        "no journal",
+        "journal no",
+        "journal number",
+        "no voucher",
+        "nomor voucher",
+        "voucher no",
+        "no bukti",
+        "nomor bukti",
+        "document number",
+    ],
+    "posting_date": ["tgl posting", "tanggal posting", "posting date"],
+    "account_no": [
+        "no akun",
+        "nomor akun",
+        "kode akun",
+        "no perkiraan",
+        "kode perkiraan",
+        "account no",
+        "account number",
+        "account code",
+        "coa",
+    ],
+    "account_name": [
+        "nama akun",
+        "perkiraan",
+        "nama perkiraan",
+        "akun",
+        "account name",
+        "account description",
+    ],
+    "opening_balance": ["saldo awal", "opening balance", "beginning balance"],
+    "closing_balance": ["saldo akhir", "closing balance", "ending balance"],
+    "created_by": ["dibuat oleh", "created by", "pembuat", "user id"],
+    "approved_by": ["disetujui oleh", "approved by", "penyetuju"],
 }
 
 
@@ -134,7 +173,7 @@ def _norm(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
 
 
-def _score(header: str, field: dict, extra: list[str]) -> float:
+def field_score(header: str, field: dict, extra: list[str]) -> float:
     """Confidence 0..1 that `header` is `field`. Exact label (case-insens.) = 1.0."""
     label = field.get("label") or ""
     if label and header.strip().lower() == label.strip().lower():
@@ -163,16 +202,17 @@ def _score(header: str, field: dict, extra: list[str]) -> float:
     return round(min(best, 0.9), 2) if best >= _THRESHOLD else 0.0
 
 
-def _values(sample_rows: list[dict], header: str) -> list[str]:
-    out = []
+def column_values(sample_rows: list[dict], header: str) -> list[str]:
+    """Distinct non-blank values, in file order."""
+    out: dict[str, None] = {}
     for row in sample_rows:
         v = row.get(header)
         if v is not None and str(v).strip():
-            out.append(str(v).strip())
-    return out
+            out[str(v).strip()] = None
+    return list(out)
 
 
-def _infer_number_format(values: list[str]) -> tuple[str, str]:
+def infer_number_format(values: list[str]) -> tuple[str, str]:
     """Return (decimal, thousands); ID locale when undecidable."""
     id_votes = en_votes = 0
     for raw in values:
@@ -200,6 +240,9 @@ def _infer_number_format(values: list[str]) -> tuple[str, str]:
 
 
 def _infer_date_format(values: list[str]) -> str:
+    # ISO values (native Excel dates) are always accepted by the transformer, so in a mixed
+    # column the format must describe the text dates only.
+    values = [v for v in values if not ISO_DATE.match(v)]
     if not values:
         return "%Y-%m-%d"
     best, best_n = "%Y-%m-%d", 0
@@ -233,7 +276,7 @@ def _direction_values(field: dict) -> tuple[str, str] | None:
 def _infer_transform(field: dict, values: list[str]) -> dict:
     dtype = field.get("data_type")
     if dtype in _NUMBER_TYPES:
-        decimal, thousands = _infer_number_format(values)
+        decimal, thousands = infer_number_format(values)
         return {"kind": "number", "decimal": decimal, "thousands": thousands}
     if dtype in _DATE_TYPES:
         return {"kind": "date", "format": _infer_date_format(values)}
@@ -269,7 +312,7 @@ def suggest(headers: list[str], sample_rows: list[dict], fields: list[dict]) -> 
 
     Args:
         headers: source column names, in file order.
-        sample_rows: first N rows as {header: str|None}.
+        sample_rows: rows (best all: formats are inferred from them) as {header: str|None}.
         fields: template fields [{key, label, data_type, required, rules, ...}].
 
     Strategy (see docs/MAPPING.md):
@@ -295,7 +338,7 @@ def suggest(headers: list[str], sample_rows: list[dict], fields: list[dict]) -> 
         for fi, f in enumerate(fields):
             if f["key"] in taken_fields:
                 continue
-            s = _score(h, f, SYNONYMS.get(f["key"], []))
+            s = field_score(h, f, SYNONYMS.get(f["key"], []))
             if s > 0:
                 pairs.append((-s, hi, fi))
     pairs.sort()
@@ -314,13 +357,23 @@ def suggest(headers: list[str], sample_rows: list[dict], fields: list[dict]) -> 
             continue
         fi, score = chosen[hi]
         field = fields[fi]
-        transform = _infer_transform(field, _values(sample_rows, h))
+        transform = _infer_transform(field, column_values(sample_rows, h))
         result.append(Suggestion(h, field["key"], score, transform))
+
+    # No separate column for a required date (e.g. GL without posting date): propose the
+    # other date column, with low confidence so the human looks at it.
+    dated = next(
+        (s for s in result if s.target_field and by_key[s.target_field]["data_type"] == "date"),
+        None,
+    )
+    for fi, f in enumerate(fields):
+        if dated and f["data_type"] == "date" and f.get("required") and fi not in used_fields:
+            result.append(Suggestion(dated.source_column, f["key"], 0.5, dated.transform))
 
     if dc:
         debit, credit = dc
-        decimal, thousands = _infer_number_format(
-            _values(sample_rows, debit) + _values(sample_rows, credit)
+        decimal, thousands = infer_number_format(
+            column_values(sample_rows, debit) + column_values(sample_rows, credit)
         )
         base = {"debit": debit, "credit": credit, "decimal": decimal, "thousands": thousands}
         dv = _direction_values(by_key["direction"]) or ("D", "K")

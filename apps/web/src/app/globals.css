@@ -1,19 +1,71 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f5f6f9; /* page plane */
+  --surface: #ffffff;
+  --foreground: #16203a;
+  --brand: #14284b; /* navy: header, hero, primary buttons */
+  --hero-1: #14284b;
+  --hero-2: #0b1830;
+  --gold: #c8a45c; /* thin decorative lines only, never data */
+  --series: #2370cd; /* single-series sequential blue (dataviz default, step 500) */
+  --series-soft: #cce3fd;
+  --status-good: #0aac23;
+  --status-warning: #fbb315;
+  --status-critical: #dc3c3d;
+  --muted: #5d6679;
+  --grid: #e6e8ee;
+  --line: rgb(20 40 75 / 0.1);
+  --hover: rgb(20 40 75 / 0.05);
+  --selected: #e8f1fd;
+  --shadow: 0 1px 2px rgb(20 40 75 / 0.05), 0 8px 24px -12px rgb(20 40 75 / 0.14);
+  /* heat scale: one blue ramp, light = few (dataviz sequential steps) */
+  --heat-0: #f2f4f8;
+  --heat-1: #cce3fd;
+  --heat-2: #9dc8f7;
+  --heat-3: #6aabf1;
+  --heat-4: #2370cd;
+  --heat-5: #1757ac;
+  --heat-6: #0e3d7e;
+  --heat-ink-low: #0b0b0b;
+  --heat-ink-high: #ffffff;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-brand: var(--brand);
+  --color-hover: var(--hover);
+  --color-selected: var(--selected);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --background: #0a0f1a;
+    --surface: #121a29;
+    --foreground: #eaeef6;
+    --brand: #23508f;
+    --hero-1: #1a3a69;
+  --hero-2: #0d1a30;
+    --series: #519ced; /* step 350: clears contrast on the dark surface */
+    --series-soft: #123055;
+    --muted: #9ba6ba;
+    --grid: #263147;
+    --line: rgb(255 255 255 / 0.1);
+    --hover: rgb(255 255 255 / 0.06);
+    --selected: #16294a;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+    /* dark: dark = few, so the near-zero end recedes into the surface */
+    --heat-0: #172133;
+    --heat-1: #0e3d7e;
+    --heat-2: #1757ac;
+    --heat-3: #2370cd;
+    --heat-4: #6aabf1;
+    --heat-5: #9dc8f7;
+    --heat-6: #cce3fd;
+    --heat-ink-low: #ffffff;
+    --heat-ink-high: #0b0b0b;
   }
 }
 
@@ -23,32 +75,127 @@ body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
 }
 
+:focus-visible {
+  outline: 2px solid var(--series);
+  outline-offset: 2px;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
 @layer components {
   .card {
-    @apply rounded-lg border border-black/10 p-4 dark:border-white/15;
+    @apply rounded-2xl border p-5;
+    background: var(--surface);
+    border-color: var(--line);
+    box-shadow: var(--shadow);
+  }
+  .hero {
+    @apply relative overflow-hidden rounded-3xl p-6 text-white sm:p-8;
+    background: linear-gradient(135deg, var(--hero-1), var(--hero-2));
+    box-shadow: var(--shadow);
+  }
+  .hero::before {
+    content: "";
+    @apply absolute inset-x-8 top-0 h-px;
+    background: linear-gradient(90deg, transparent, var(--gold), transparent);
   }
   .btn {
-    @apply inline-flex items-center rounded-md bg-foreground px-3 py-1.5 text-sm font-medium text-background hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex items-center rounded-lg bg-brand px-3.5 py-2 text-sm font-medium text-white transition hover:brightness-125 disabled:cursor-not-allowed disabled:opacity-40;
   }
   .btn-outline {
-    @apply inline-flex items-center rounded-md border border-black/20 px-3 py-1.5 text-sm hover:bg-black/5 dark:border-white/25 dark:hover:bg-white/10;
+    @apply inline-flex items-center rounded-lg border px-3.5 py-2 text-sm transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40;
+    border-color: var(--line);
+    background-color: var(--surface);
+  }
+  .btn-hero {
+    @apply inline-flex items-center rounded-lg border border-white/25 px-3.5 py-2 text-sm font-medium text-white transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-hero-main {
+    @apply border-white bg-white text-[#14284b] hover:bg-white/85;
   }
   .input {
-    @apply rounded-md border border-black/20 bg-transparent px-2 py-1 text-sm dark:border-white/25;
+    @apply rounded-lg border px-2.5 py-1.5 text-sm;
+    border-color: var(--line);
+    background-color: var(--surface);
+    color: var(--foreground);
   }
   .tbl {
     @apply w-full border-collapse text-sm;
   }
   .tbl th {
-    @apply border-b border-black/15 px-2 py-1.5 text-left font-medium text-black/60 dark:border-white/20 dark:text-white/60;
+    @apply border-b px-2 py-2 text-left text-xs font-medium;
+    border-color: var(--line);
+    color: var(--muted);
   }
   .tbl td {
-    @apply border-b border-black/5 px-2 py-1.5 align-top dark:border-white/10;
+    @apply border-b px-2 py-2 align-top;
+    border-color: var(--line);
   }
   .mono {
     @apply font-mono text-xs break-all;
   }
   .h2 {
-    @apply mb-3 text-lg font-semibold;
+    @apply mb-3 text-base font-semibold tracking-tight;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs transition hover:bg-hover;
+    border-color: var(--line);
+  }
+  .chip-on {
+    @apply border-transparent bg-brand text-white hover:bg-brand;
+  }
+  .tab {
+    @apply -mb-px border-b-2 border-transparent px-3 py-3 text-sm whitespace-nowrap transition hover:text-foreground;
+    color: var(--muted);
+  }
+  .tab[aria-selected="true"] {
+    @apply font-semibold text-foreground;
+    border-color: var(--gold);
+  }
+  .heat {
+    @apply block h-7 w-full rounded text-[11px] tabular-nums transition hover:brightness-95 disabled:cursor-default;
+  }
+  .heat-on {
+    outline: 2px solid var(--foreground);
+    outline-offset: -2px;
+  }
+  .heat-0 {
+    background: var(--heat-0);
+    color: var(--muted);
+  }
+  .heat-1 {
+    background: var(--heat-1);
+    color: var(--heat-ink-low);
+  }
+  .heat-2 {
+    background: var(--heat-2);
+    color: var(--heat-ink-low);
+  }
+  .heat-3 {
+    background: var(--heat-3);
+    color: var(--heat-ink-low);
+  }
+  .heat-4 {
+    background: var(--heat-4);
+    color: var(--heat-ink-high);
+  }
+  .heat-5 {
+    background: var(--heat-5);
+    color: var(--heat-ink-high);
+  }
+  .heat-6 {
+    background: var(--heat-6);
+    color: var(--heat-ink-high);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
   }
 }

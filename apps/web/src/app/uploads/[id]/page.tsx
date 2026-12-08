@@ -3,13 +3,19 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { LayoutPanel } from "@/components/layout-panel";
 import { Badge, ErrorBox, Hash } from "@/components/ui";
 import { api, errorText, postJson } from "@/lib/api";
 import { canConfirmMapping, canRunAudit, formatCell, formatDate } from "@/lib/format";
-import { buildRules, initialRows, type MappingRow } from "@/lib/mapping";
+import { activeOption, applyRule, buildRules, initialRows, isPoorOption, type MappingRow } from "@/lib/mapping";
+import { useMe } from "@/lib/me";
+import { irrelevantReason } from "@/lib/relevance";
 import type {
   AuditEnqueued,
+  JournalOption,
+  LayoutChange,
   MappingResult,
+  Overview,
   RunSummary,
   Template,
   TestInfo,
@@ -22,16 +28,19 @@ interface UploadData {
   template: Template;
   tests: TestInfo[];
   runs: RunSummary[];
+  hasTb: boolean;
 }
 
 async function fetchUploadData(id: string): Promise<UploadData> {
   const upload = await api<Upload>(`/uploads/${id}`);
-  const [template, tests, runs] = await Promise.all([
+  const [template, tests, runs, overview] = await Promise.all([
     api<Template>(`/templates/${upload.template_id}`),
     api<TestInfo[]>("/tests"),
     api<RunSummary[]>(`/runs?upload_id=${encodeURIComponent(id)}`),
+    upload.engagement_id ? api<Overview>(`/engagements/${upload.engagement_id}/overview`) : null,
   ]);
-  return { upload, template, tests, runs };
+  const hasTb = !!overview?.uploads.some((u) => u.template_code === "trial-balance" && u.dataset_sha256);
+  return { upload, template, tests, runs, hasTb };
 }
 
 export default function UploadDetailPage() {
@@ -42,8 +51,11 @@ export default function UploadDetailPage() {
   const [template, setTemplate] = useState<Template | null>(null);
   const [tests, setTests] = useState<TestInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [hasTb, setHasTb] = useState(false);
+  // poor journal option the user explicitly accepted; another choice must be accepted again
+  const [accepted, setAccepted] = useState<string | null>(null);
   const [rows, setRows] = useState<MappingRow[]>([]);
-  const [confirmedBy, setConfirmedBy] = useState("");
+  const me = useMe();
   const [validation, setValidation] = useState<ValidationSummary | null>(null);
   const [selectedTests, setSelectedTests] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -55,11 +67,11 @@ export default function UploadDetailPage() {
     setTemplate(d.template);
     setTests(d.tests);
     setRuns(d.runs);
+    setHasTb(d.hasTb);
     setValidation(d.upload.validation);
     if (initForms) {
       setRows(initialRows(d.template.fields, d.upload));
       setSelectedTests(d.template.default_tests);
-      if (d.upload.mapping?.confirmed_by) setConfirmedBy(d.upload.mapping.confirmed_by);
     }
   }, []);
 
@@ -71,6 +83,19 @@ export default function UploadDetailPage() {
 
   function updateRow(i: number, patch: Partial<MappingRow>) {
     setRows((prev) => prev.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  }
+
+  async function changeLayout(change: LayoutChange) {
+    setError(null);
+    setBusy(true);
+    try {
+      await postJson<Upload>(`/uploads/${id}/layout`, change);
+      apply(await fetchUploadData(id), true);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirmMapping() {
@@ -86,7 +111,7 @@ export default function UploadDetailPage() {
     try {
       const res = await postJson<MappingResult>(`/uploads/${id}/mapping`, {
         rules,
-        confirmed_by: confirmedBy.trim(),
+        accept_poor_journal: poorOption && accepted === journalOption?.method,
       });
       apply(await fetchUploadData(id), false);
       setValidation(res.validation);
@@ -113,7 +138,7 @@ export default function UploadDetailPage() {
     return (
       <div>
         <ErrorBox message={error} />
-        {!error && <p className="text-sm">Loading…</p>}
+        {!error && <p className="text-sm">Memuat…</p>}
       </div>
     );
   }
@@ -121,12 +146,14 @@ export default function UploadDetailPage() {
   const editable = canConfirmMapping(upload.status);
   const fieldLabel = (key: string) => template.fields.find((f) => f.key === key)?.label ?? key;
   const sampleCols = upload.headers;
+  const journalOption = activeOption(rows, upload.journal_options);
+  const poorOption = isPoorOption(journalOption, upload.journal_options);
 
   return (
     <div className="space-y-6">
       <div>
-        <Link href="/" className="text-sm underline">
-          ← Dashboard
+        <Link href={upload.engagement_id ? `/engagements/${upload.engagement_id}` : "/"} className="text-sm underline">
+          {upload.engagement_id ? "← Kembali ke penugasan" : "← Beranda"}
         </Link>
         <h1 className="mt-2 text-2xl font-semibold">{upload.filename}</h1>
       </div>
@@ -138,18 +165,20 @@ export default function UploadDetailPage() {
           <span>
             Template: <b>{template.name}</b> ({template.code} v{template.version})
           </span>
-          <span>Source: {upload.source_kind}</span>
-          <span>Size: {upload.file_size} bytes</span>
-          <span>Rows: {upload.row_count ?? "-"}</span>
-          <span>Created: {formatDate(upload.created_at)}</span>
+          <span>Sumber: {upload.source_kind}</span>
+          <span>Ukuran: {upload.file_size} byte</span>
+          <span>Baris: {upload.row_count ?? "-"}</span>
+          <span>Dibuat: {formatDate(upload.created_at)}</span>
         </div>
         <Hash label="file_sha256" value={upload.file_sha256} />
         <Hash label="dataset_sha256" value={upload.dataset_sha256} />
-        {upload.error && <p className="text-sm text-red-700 dark:text-red-300">Error: {upload.error}</p>}
+        {upload.error && <p className="text-sm text-red-700 dark:text-red-300">Galat: {upload.error}</p>}
       </section>
 
+      <LayoutPanel upload={upload} editable={editable} busy={busy} onChange={changeLayout} />
+
       <section className="card">
-        <h2 className="h2">Source columns &amp; sample</h2>
+        <h2 className="h2">Kolom sumber &amp; contoh data</h2>
         <div className="overflow-x-auto">
           <table className="tbl">
             <thead>
@@ -171,27 +200,27 @@ export default function UploadDetailPage() {
           </table>
         </div>
         <p className="mt-2 text-xs text-black/60 dark:text-white/60">
-          Showing up to 5 of {upload.sample_rows.length} sample rows.
+          Menampilkan maksimal 5 dari {upload.sample_rows.length} baris contoh.
         </p>
       </section>
 
       <section className="card space-y-3">
-        <h2 className="h2">Mapping</h2>
+        <h2 className="h2">Pemetaan kolom</h2>
         <p className="text-sm text-black/60 dark:text-white/60">
           {upload.mapping
-            ? `Confirmed mapping (profile ${upload.mapping.id}) by ${upload.mapping.confirmed_by}.`
+            ? `Pemetaan dikonfirmasi (profil ${upload.mapping.id}) oleh ${upload.mapping.confirmed_by}.`
             : upload.profile
-              ? `Prefilled from saved profile ${upload.profile.id} (confirmed by ${upload.profile.confirmed_by}).`
-              : "Prefilled from detector suggestions. Review every row before confirming."}
+              ? `Diisi dari profil tersimpan ${upload.profile.id} (dikonfirmasi oleh ${upload.profile.confirmed_by}).`
+              : "Diisi dari saran detektor. Periksa setiap baris sebelum konfirmasi."}
         </p>
         <div className="overflow-x-auto">
           <table className="tbl">
             <thead>
               <tr>
-                <th>Target field</th>
-                <th>Source column</th>
-                <th>Transform (JSON)</th>
-                <th>Confidence</th>
+                <th>Field template</th>
+                <th>Kolom sumber</th>
+                <th>Transformasi (JSON)</th>
+                <th>Keyakinan</th>
               </tr>
             </thead>
             <tbody>
@@ -203,7 +232,7 @@ export default function UploadDetailPage() {
                   </td>
                   <td>
                     {r.derived ? (
-                      <span className="text-xs italic">derived (no single source column)</span>
+                      <span className="text-xs italic">turunan (tanpa satu kolom sumber)</span>
                     ) : (
                       <select
                         className="input"
@@ -211,7 +240,7 @@ export default function UploadDetailPage() {
                         disabled={!editable}
                         onChange={(e) => updateRow(i, { source_column: e.target.value || null })}
                       >
-                        <option value="">— not mapped —</option>
+                        <option value="">— tidak dipetakan —</option>
                         {upload.headers.map((h) => (
                           <option key={h} value={h}>
                             {h}
@@ -235,20 +264,25 @@ export default function UploadDetailPage() {
             </tbody>
           </table>
         </div>
+        {editable && upload.journal_options.length > 0 && (
+          <JournalOptions
+            options={upload.journal_options}
+            active={journalOption}
+            poor={poorOption}
+            accepted={accepted === journalOption?.method}
+            onAccept={(yes) => setAccepted(yes && journalOption ? journalOption.method : null)}
+            onUse={(o) => setRows((prev) => applyRule(prev, o.rule))}
+          />
+        )}
         {editable && (
           <div className="flex flex-wrap items-end gap-3">
-            <label className="space-y-1">
-              <span className="block text-sm font-medium">Confirmed by</span>
-              <input
-                className="input w-72"
-                type="text"
-                placeholder="auditor@example.com"
-                value={confirmedBy}
-                onChange={(e) => setConfirmedBy(e.target.value)}
-              />
-            </label>
-            <button className="btn" onClick={confirmMapping} disabled={busy || !confirmedBy.trim()}>
-              {busy ? "Working…" : "Confirm mapping & validate"}
+            {me && <span className="text-sm">Dikonfirmasi oleh {me.name}</span>}
+            <button
+              className="btn"
+              onClick={confirmMapping}
+              disabled={busy || (poorOption && accepted !== journalOption?.method)}
+            >
+              {busy ? "Memproses…" : "Konfirmasi pemetaan & validasi"}
             </button>
           </div>
         )}
@@ -256,18 +290,30 @@ export default function UploadDetailPage() {
 
       {validation && <ValidationPanel validation={validation} />}
 
+      {upload.engagement_id && upload.dataset_sha256 && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-green-600/40 bg-green-50 text-sm dark:bg-green-950/40">
+          <span>Data sudah tersimpan dan terkunci (SHA-256). Lanjutkan analisis di dashboard penugasan.</span>
+          <Link className="btn" href={`/engagements/${upload.engagement_id}`}>
+            Buka dashboard penugasan
+          </Link>
+        </div>
+      )}
+
       {canRunAudit(upload.status, upload.dataset_sha256) && (
         <section className="card space-y-3">
-          <h2 className="h2">Run audit</h2>
+          <h2 className="h2">Jalankan audit</h2>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {tests.map((t) => {
               const missing = t.required_roles.filter((role) => !(role in template.roles));
+              const reason = missing.length
+                ? `template tidak punya role: ${missing.join(", ")}`
+                : irrelevantReason(t.code, template.code, upload, hasTb);
               return (
-                <label key={t.code} className={`flex items-start gap-2 text-sm ${missing.length ? "opacity-50" : ""}`}>
+                <label key={t.code} className={`flex items-start gap-2 text-sm ${reason ? "opacity-50" : ""}`}>
                   <input
                     type="checkbox"
                     className="mt-1"
-                    disabled={missing.length > 0}
+                    disabled={reason !== null}
                     checked={selectedTests.includes(t.code)}
                     onChange={(e) =>
                       setSelectedTests((prev) =>
@@ -278,9 +324,7 @@ export default function UploadDetailPage() {
                   <span>
                     <span className="font-medium">{t.code}</span>
                     <span className="block text-xs text-black/60 dark:text-white/60">
-                      {missing.length
-                        ? `template lacks role: ${missing.join(", ")}`
-                        : `roles: ${t.required_roles.join(", ") || "none"}`}
+                      {reason ?? `role: ${t.required_roles.join(", ") || "-"}`}
                     </span>
                   </span>
                 </label>
@@ -288,25 +332,25 @@ export default function UploadDetailPage() {
             })}
           </div>
           <button className="btn" onClick={runAudit} disabled={busy || selectedTests.length === 0}>
-            {busy ? "Starting…" : "Run audit"}
+            {busy ? "Memulai…" : "Jalankan audit"}
           </button>
         </section>
       )}
 
       <section className="card">
-        <h2 className="h2">Runs</h2>
+        <h2 className="h2">Riwayat run</h2>
         {runs.length === 0 ? (
-          <p className="text-sm">No runs yet.</p>
+          <p className="text-sm">Belum ada run.</p>
         ) : (
           <table className="tbl">
             <thead>
               <tr>
                 <th>Run</th>
                 <th>Status</th>
-                <th>Tests</th>
-                <th>Findings</th>
-                <th>Created</th>
-                <th>Finished</th>
+                <th>Tes</th>
+                <th>Temuan</th>
+                <th>Dibuat</th>
+                <th>Selesai</th>
               </tr>
             </thead>
             <tbody>
@@ -334,10 +378,80 @@ export default function UploadDetailPage() {
   );
 }
 
+function JournalOptions({
+  options,
+  active,
+  poor,
+  accepted,
+  onAccept,
+  onUse,
+}: {
+  options: JournalOption[];
+  active: JournalOption | null;
+  poor: boolean;
+  accepted: boolean;
+  onAccept: (yes: boolean) => void;
+  onUse: (o: JournalOption) => void;
+}) {
+  const label = (o: JournalOption) => {
+    const t = o.rule.transform as { date: string; columns?: string[] };
+    const same = `Satu jurnal = ${[t.date, ...(t.columns ?? [])].join(" + ")} sama`;
+    if (o.method === "group") return same;
+    return o.method === "group_match"
+      ? `${same}, lalu selisih debit/kredit pada tanggal yang sama yang saling menutup digabung (${o.merged} jurnal gabungan bertanda AUTO-M…, perlu ditelaah)`
+      : `Baris berurutan pada ${t.date} yang sama sampai debit = kredit`;
+  };
+  return (
+    <div className="space-y-2 rounded-md border border-amber-500/50 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+      <p>
+        <b>File ini tidak memiliki No Jurnal yang lengkap.</b> Pilih cara membentuk nomor jurnal (ditandai{" "}
+        <span className="font-mono">AUTO-…</span>), atau minta nomor jurnal ke klien. Baris yang sudah bernomor tidak
+        diubah.
+      </p>
+      <ul className="space-y-1">
+        {options.map((o, i) => (
+          <li key={o.method} className="flex items-start gap-2">
+            <button
+              className={`${o === active ? "btn" : "btn-outline"} shrink-0`}
+              aria-pressed={o === active}
+              onClick={() => onUse(o)}
+            >
+              {o === active ? "✓ Dipakai" : "Pakai"}
+            </button>
+            <span>
+              {i === 0 && <b className="text-green-700 dark:text-green-400">Disarankan. </b>}
+              {label(o)}: {o.journals} jurnal, {o.unbalanced} tidak seimbang ({o.unbalanced_lines} baris)
+            </span>
+          </li>
+        ))}
+      </ul>
+      {poor && active && (
+        <div
+          role="alert"
+          className="space-y-2 rounded-md border border-red-600/50 bg-red-50 p-3 text-red-800 dark:bg-red-950/50 dark:text-red-200"
+        >
+          <p>
+            <b>
+              Opsi yang dipakai membuat {active.unbalanced} jurnal tidak seimbang; opsi yang disarankan hanya{" "}
+              {options[0].unbalanced}.
+            </b>{" "}
+            Pengelompokan ini kemungkinan tidak cocok untuk file ini, sehingga hasil uji per jurnal tidak dapat
+            diandalkan. Data yang sudah disimpan tidak bisa diubah.
+          </p>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={accepted} onChange={(e) => onAccept(e.target.checked)} />
+            Saya memahami dan tetap memakai opsi ini
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ValidationPanel({ validation }: { validation: ValidationSummary }) {
   return (
     <section className="card space-y-3">
-      <h2 className="h2">Validation (attempt {validation.attempt})</h2>
+      <h2 className="h2">Validasi (percobaan {validation.attempt})</h2>
       <div className="flex gap-4 text-sm">
         <span>
           <Badge value="error" /> {validation.errors}
@@ -350,17 +464,17 @@ function ValidationPanel({ validation }: { validation: ValidationSummary }) {
         </span>
       </div>
       {validation.errors > 0 && (
-        <p className="text-sm">Data was not ingested. Fix the mapping above and confirm again, or re-upload the file.</p>
+        <p className="text-sm">Data tidak disimpan. Perbaiki pemetaan di atas lalu konfirmasi lagi, atau unggah ulang file.</p>
       )}
       {validation.issues.length > 0 && (
         <div className="max-h-96 overflow-auto">
           <table className="tbl">
             <thead>
               <tr>
-                <th>Row</th>
+                <th>Baris</th>
                 <th>Field</th>
-                <th>Severity</th>
-                <th>Message</th>
+                <th>Tingkat</th>
+                <th>Pesan</th>
               </tr>
             </thead>
             <tbody>
