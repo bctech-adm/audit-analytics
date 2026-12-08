@@ -8,7 +8,13 @@ life_months, residual. Pure function. See docs/AUDIT-TESTS.md.
 from __future__ import annotations
 
 from audit_engine._types import Finding, Severity
-from audit_engine.tests._fa import expected_accum, latest_date, period, register_rows
+from audit_engine.tests._fa import (
+    check_params,
+    expected_accum,
+    latest_date,
+    period,
+    register_rows,
+)
 from audit_engine.tests.registry import register
 
 REQUIRED_ROLES = ["id", "date", "amount"]
@@ -47,6 +53,7 @@ def fa_additions_disposals(df, roles: dict, params: dict) -> list[Finding]:
         first_month: depreciation convention for the straight-line fallback (as in
             fa_depreciation_recalc).
     """
+    check_params(params)
     rows = register_rows(df, roles)
     if not rows:
         return []

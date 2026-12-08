@@ -69,8 +69,8 @@ With an engagement the API sets `as_of` = engagement balance date for `aging` an
 Reference fixture: `scripts/fixtures/ap/*_maju_bersama.csv`.
 
 ## Cycle tests — fixed assets (D1)
-Template `fixed-asset-register` v1: one row per asset held at period start, acquired or disposed in the period. Roles `id`=asset_no (unique), `date`=acquisition_date, `amount`=cost, optional `life_months` (empty/0 = not depreciated, e.g. land), `residual`, `method` (`Garis Lurus` (default) / `Saldo Menurun`), `depreciation` (charge for the period), `accum` (accumulated depreciation at the balance date, or at disposal), `disposal_date`, `proceeds`, `gain_loss`; default tests `fa_depreciation_recalc` + `fa_additions_disposals`.
-With an engagement the API sets `period_start` = engagement period start and `as_of` = balance date for both tests. Without: `as_of` = latest acquisition/disposal date, `period_start` = 1 January of that year; `period_start` after `as_of` is an error.
+Template `fixed-asset-register` v1: one row per asset held at period start, acquired or disposed in the period. Roles `id`=asset_no (unique), `date`=acquisition_date, `amount`=cost, optional `life_months` (whole months; empty/0 = not depreciated, e.g. land), `residual`, `method` (`Garis Lurus` (default) / `Saldo Menurun`), `depreciation` (charge for the period), `accum` (accumulated depreciation at the balance date, or at disposal), `disposal_date`, `proceeds`, `gain_loss`; default tests `fa_depreciation_recalc` + `fa_additions_disposals`.
+With an engagement the API sets `period_start` = engagement period start and `as_of` = balance date for both tests. Without: `as_of` = latest acquisition/disposal date, `period_start` = 1 January of that year; `period_start` after `as_of` or an unknown `first_month` is an error (the API answers 400 before queuing).
 Depreciation convention: straight line, whole months, from the acquisition month (`first_month="next"`: the month after) up to the month before the disposal month, capped at life and residual.
 
 | code | needs | what it finds |

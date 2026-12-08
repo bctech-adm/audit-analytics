@@ -82,9 +82,10 @@
       "required": false,
       "unique": false,
       "rules": {
-        "min": 0
+        "min": 0,
+        "regex": "\\d+(?:[.,]0+)?"
       },
-      "guidance": "Umur manfaat dalam bulan. Kosong atau 0 = tidak disusutkan (tanah).",
+      "guidance": "Umur manfaat dalam bulan (bilangan bulat). Kosong atau 0 = tidak disusutkan (tanah).",
       "example": "48"
     },
     {
@@ -131,7 +132,7 @@
       "required": false,
       "unique": false,
       "rules": {},
-      "guidance": "Akumulasi penyusutan per tanggal neraca (atau per tanggal pelepasan untuk aset yang dilepas).",
+      "guidance": "Akumulasi penyusutan per tanggal neraca. Untuk aset yang dilepas dalam periode: per tanggal pelepasan.",
       "example": "192500000.00"
     },
     {

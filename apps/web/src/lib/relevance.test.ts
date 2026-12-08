@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { irrelevantReason } from "./relevance";
+import { defaultTests, irrelevantReason } from "./relevance";
 import type { MappingProfile } from "./types";
 
 const mapped = (kind: string) => ({
@@ -54,5 +54,25 @@ describe("irrelevantReason", () => {
     const fa = (tpl: string) => irrelevantReason("fa_depreciation_recalc", tpl, mapped("rename"), false);
     expect(fa("fixed-asset-register")).toBeNull();
     expect(fa("ap-open-items")).not.toBeNull();
+  });
+});
+
+describe("defaultTests", () => {
+  it("adds what the API adds without test_codes, only in an engagement", () => {
+    expect(defaultTests("ap-open-items", ["aging"], true, false, false, true)).toEqual([
+      "aging",
+      "ap_unrecorded_liabilities",
+    ]);
+    expect(defaultTests("ap-open-items", ["aging"], true, false, false, false)).toEqual(["aging"]);
+    expect(defaultTests("ar-open-items", ["aging"], true, false, true, false)).toEqual([
+      "aging",
+      "ar_subsequent_receipts",
+    ]);
+    expect(defaultTests("general-ledger", ["benford"], true, true, false, false)).toEqual([
+      "benford",
+      "tb_rollforward",
+      "contra_accounts",
+    ]);
+    expect(defaultTests("ap-open-items", ["aging"], false, false, false, true)).toEqual(["aging"]);
   });
 });

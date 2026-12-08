@@ -30,3 +30,24 @@ export function irrelevantReason(
     return "No Jurnal dibentuk sistem, urutannya tidak membuktikan kelengkapan";
   return null;
 }
+
+/**
+ * Tests pre-selected for a run: the template's defaults plus what the API adds when it is called
+ * without test_codes (keep in sync with enqueue_audit). inEngagement: the upload belongs to one.
+ */
+export function defaultTests(
+  templateCode: string,
+  templateDefaults: string[],
+  inEngagement: boolean,
+  hasTb: boolean,
+  hasReceipts: boolean,
+  hasPayments: boolean,
+): string[] {
+  const codes = [...templateDefaults];
+  if (!inEngagement) return codes;
+  if (templateCode === "general-ledger" && hasTb) codes.push("tb_rollforward");
+  if (templateCode === "ar-open-items" && hasReceipts) codes.push("ar_subsequent_receipts");
+  if (templateCode === "ap-open-items" && hasPayments) codes.push("ap_unrecorded_liabilities");
+  if (templateCode === "general-ledger") codes.push("contra_accounts");
+  return codes;
+}

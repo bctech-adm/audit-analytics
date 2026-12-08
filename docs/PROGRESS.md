@@ -7,6 +7,8 @@
 - API pins `period_start` / `as_of` from the engagement; web greys out `fa_` tests on other templates
 - Docs AUDIT-TESTS.md (fixed-asset section), API.md, DECISIONS.md; fixture `scripts/fixtures/fa/far_maju_bersama.csv`
 - Verified: make lint exit 0; make test exit 0: engine 349, api 31 unit, worker 8, web 60; API integration 41 passed twice on throwaway Postgres 17 (new `test_fa_cycle_period_from_engagement`)
+- Review fixes (/ship, high): `first_month` / period checked in both FA tests via `_fa.check_params`, and the API returns 400 for impossible FA/AP params before queuing (a ValueError in the worker failed the whole run); web pre-selects what the API adds without `test_codes` (`defaultTests`: tb_rollforward, ar_subsequent_receipts, ap_unrecorded_liabilities, contra_accounts); `useful_life_months` must be whole months (regex rule); accum guidance: at disposal only for disposals within the period; cost = residual no longer counted fully depreciated. Verified: make lint exit 0, make test exit 0 (engine 353, api 31 unit, worker 8, web 61), API integration 41 passed twice on throwaway Postgres 17
+- Follow-ups from the review (not fixed): AP `debit_items` counts 0.00 rows as debit notes (count only < 0); aux datasets passed in `datasets` are not checked against their expected template (tb→trial-balance, receipts→cash-receipts, payments→cash-disbursements)
 - Not done: declining-balance recalculation; tie-out of register totals to TB / lead sheet; `threshold` not derived from materiality; make build + smoke not run for this branch
 - **Next:** push/PR `feat/d1-ap-cycle` then this branch; then D1 inventory (or FA-to-TB tie-out)
 

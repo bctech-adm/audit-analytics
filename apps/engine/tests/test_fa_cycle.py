@@ -8,10 +8,11 @@ import polars as pl
 import pytest
 
 from audit_engine._types import Severity
-from audit_engine.tests._fa import months_through
+from audit_engine.tests._fa import check_params, months_through
 from audit_engine.tests.fa_additions_disposals import fa_additions_disposals
 from audit_engine.tests.fa_depreciation_recalc import fa_depreciation_recalc
 from audit_engine.tests.registry import all_tests, required_roles
+from audit_engine.validation.validator import FieldDef, validate
 
 SEED = Path(__file__).parent / "../../../db/seed/templates"
 TPL = json.loads((SEED / "fixed-asset-register.v1.json").read_text(encoding="utf-8"))
@@ -193,3 +194,27 @@ def test_default_period_from_register():
 def test_empty_register():
     assert fa_depreciation_recalc(FAR.clear(), ROLES, P) == []
     assert fa_additions_disposals(FAR.clear(), ROLES, P) == []
+
+
+def test_check_params_shared_by_both_tests():
+    check_params(P | {"first_month": "next"})
+    check_params({"as_of": "2026-12-31"})  # period_start from the data: not checkable here
+    for bad in (P | {"first_month": "Next"}, {"period_start": "2027-01-01", "as_of": "2026-12-31"}):
+        with pytest.raises(ValueError):
+            check_params(bad)
+        with pytest.raises(ValueError):
+            fa_additions_disposals(FAR, ROLES, bad)
+
+
+def test_cost_equal_residual_is_not_fully_depreciated():
+    far = _far([("A", None, D(2026, 12, 1), 100.0, 12, 100.0, None, 0.0, 0.0, None, None, None)])
+    s = fa_depreciation_recalc(far, ROLES, P)[0].data
+    assert (s["fully_depreciated"], s["difference_count"]) == (0, 0)
+
+
+def test_life_months_must_be_whole_months():
+    spec = next(f for f in TPL["fields"] if f["key"] == "useful_life_months")
+    field = FieldDef(spec["key"], spec["data_type"], rules=spec["rules"])
+    df = pl.DataFrame({"useful_life_months": ["48", "48.0", "0", None, "0.5", "47,6"]})
+    bad = sorted(i.row_index for i in validate(df, [field]))  # 0-based, type issues first
+    assert bad == [4, 5]

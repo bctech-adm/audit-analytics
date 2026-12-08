@@ -8,10 +8,12 @@ disposal_date. Pure function. See docs/AUDIT-TESTS.md.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from audit_engine._types import Finding, Severity
 from audit_engine.tests._fa import (
     STRAIGHT_LINE,
-    day_before,
+    check_params,
     expected_accum,
     latest_date,
     period,
@@ -40,14 +42,13 @@ def fa_depreciation_recalc(df, roles: dict, params: dict) -> list[Finding]:
         tolerance: allowed absolute difference (default 1.0, rounding).
         first_month: "acquisition" (default, depreciated from the acquisition month) or "next".
     """
+    check_params(params)
     rows = register_rows(df, roles)
     if not rows:
         return []
     start, as_of = period(params, latest_date(rows))
     tol = float(params.get("tolerance", 1.0))
     first = str(params.get("first_month", "acquisition"))
-    if first not in ("acquisition", "next"):
-        raise ValueError(f"first_month must be 'acquisition' or 'next', got {first!r}")
     has_dep, has_acc = roles.get("depreciation") in df.columns, roles.get("accum") in df.columns
 
     out: list[Finding] = []
@@ -75,8 +76,9 @@ def fa_depreciation_recalc(df, roles: dict, params: dict) -> list[Finding]:
         args = (r["amount"], r["residual"], r["date"])
         tail = (r["disposal_date"], r["life"], first)
         acc = expected_accum(*args, as_of, *tail)
-        charge = round(acc - expected_accum(*args, day_before(start), *tail), 2)
-        if r["life"] > 0 and acc >= round(max(r["amount"] - r["residual"], 0), 2):
+        charge = round(acc - expected_accum(*args, start - timedelta(days=1), *tail), 2)
+        base = round(r["amount"] - r["residual"], 2)
+        if r["life"] > 0 and base > 0 and acc >= base:
             fully += 1
         totals["expected_charge"] += charge
         totals["expected_accum"] += acc

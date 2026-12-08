@@ -7,13 +7,22 @@ useful life or below its residual value. Pure and deterministic.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 import polars as pl
 
 from audit_engine.tests._util import with_ref
 
 STRAIGHT_LINE = {"", "garis lurus"}  # empty method = straight line
+
+
+def check_params(p: dict) -> None:
+    """Raise ValueError on params no register can satisfy (checked before a run is queued)."""
+    if p.get("first_month", "acquisition") not in ("acquisition", "next"):
+        raise ValueError(f"first_month must be 'acquisition' or 'next', got {p['first_month']!r}")
+    dates = {k: date.fromisoformat(str(p[k])) for k in ("period_start", "as_of") if p.get(k)}
+    if len(dates) == 2 and dates["period_start"] > dates["as_of"]:
+        raise ValueError(f"period_start {dates['period_start']} is after as_of {dates['as_of']}")
 
 
 def period(params: dict, latest: date) -> tuple[date, date]:
@@ -82,7 +91,3 @@ def register_rows(df: pl.DataFrame, roles: dict) -> list[dict]:
 
 def latest_date(rows: list[dict]) -> date:
     return max(d for r in rows for d in (r["date"], r["disposal_date"]) if d is not None)
-
-
-def day_before(d: date) -> date:
-    return d - timedelta(days=1)

@@ -1858,6 +1858,10 @@ def test_fa_cycle_period_from_engagement(client):
     far = _ingest_with_suggestions(client, tpls["fixed-asset-register"]["id"],
                                    fix / "far_maju_bersama.csv", r.json()["id"])  # fmt: skip
     assert far["row_count"] == 6
+    for bad in ({"fa_additions_disposals": {"first_month": "Next"}},
+                {"fa_depreciation_recalc": {"period_start": "2027-01-01"}}):  # fmt: skip
+        r = client.post(f"/uploads/{far['upload_id']}/audit", headers=H, json={"params": bad})
+        assert r.status_code == 400, r.text
 
     r = client.post(f"/uploads/{far['upload_id']}/audit", headers=H, json={})
     assert r.status_code == 202, r.text

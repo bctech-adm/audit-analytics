@@ -15,6 +15,8 @@ from audit_engine.mapping.reader import read_grids, read_table, source_signature
 from audit_engine.templates.generator import read_marker
 from audit_engine.tests._contra import DEFAULTS as CONTRA_DEFAULTS
 from audit_engine.tests._contra import check_params as check_contra_params
+from audit_engine.tests._fa import check_params as check_fa_params
+from audit_engine.tests.ap_unrecorded_liabilities import check_params as check_ap_params
 from audit_engine.tests.registry import all_tests, required_datasets, required_roles
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from psycopg.types.json import Jsonb
@@ -500,6 +502,9 @@ def enqueue_audit(
     try:
         for code in ("je_risk_screening", "contra_accounts"):
             check_contra_params(params.get(code, {}))
+        for code in ("fa_depreciation_recalc", "fa_additions_disposals"):
+            check_fa_params(params.get(code, {}))
+        check_ap_params(params.get("ap_unrecorded_liabilities", {}))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     run_id = uuid.uuid4()
