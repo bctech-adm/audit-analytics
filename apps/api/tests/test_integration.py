@@ -489,7 +489,7 @@ def test_je_engagement_flow_and_kkp_export(client):
 
     wb = load_workbook(io.BytesIO(x.content))
     assert wb["JE-0"]["B4"].value == "PT Maju Bersama (fiktif)"
-    assert wb["JE-0"]["B18"].value == gl["dataset_sha256"]
+    assert wb["JE-0"]["B22"].value == gl["dataset_sha256"]
     assert sql("SELECT count(*) AS n FROM audit_log WHERE run_id = %s AND action = 'report.export'",
                (run_id,))[0]["n"] == 1  # fmt: skip
 
@@ -587,6 +587,14 @@ def test_je_engagement_flow_and_kkp_export(client):
     assert sql("SELECT count(*) AS n FROM audit_log WHERE action = 'workpaper.je_test'"
                " AND params->>'engagement_id' = %s", (eid,))[0]["n"] == 2  # fmt: skip
 
+    # JE-1: fixed aspects only, part of the signed paper
+    add("je1", {"description": "Maker = checker tidak diblokir", "weakness": "Ya"}, "7")
+    r = client.post(f"/engagements/{eid}/workpaper", headers=H,
+                    json={"kind": "je1", "ref": "14", "data": {}})  # fmt: skip
+    assert r.status_code == 400
+    w = client.get(f"/engagements/{eid}/workpaper", headers=H).json()
+    assert len(w["je1_aspects"]) == 13 and w["entries"]["je1"][0]["ref"] == "7"
+
     wb = load_workbook(io.BytesIO(client.get(f"/runs/{run_id}/kkp.xlsx", headers=H).content))
     je4 = wb["JE-4"]
     r = next(r for r in range(10, 30) if je4.cell(r, 2).value == "SJ-0988")
@@ -595,9 +603,10 @@ def test_je_engagement_flow_and_kkp_export(client):
         wb["JE-6"]["D10"].value == "Indikasi" and wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
     )
     je0 = wb["JE-0"]
-    assert je0["B38"].value.startswith("staff ") and "kedaluwarsa" in je0["B38"].value
-    assert je0["B41"].value.startswith("partner ") and je0["C41"].value
-    assert je0["B39"].value.startswith("senior ") and je0["B40"].value is None
+    assert je0["B42"].value.startswith("staff ") and "kedaluwarsa" in je0["B42"].value
+    assert je0["B45"].value.startswith("partner ") and je0["C45"].value
+    assert je0["B43"].value.startswith("senior ") and je0["B44"].value is None
+    assert wb["JE-1"]["F11"].value == "Ya" and wb["JE-1"]["C5"].value is None
 
 
 GL_NO_JOURNAL = (

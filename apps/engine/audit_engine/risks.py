@@ -26,6 +26,7 @@ FS_LEVEL_LABEL = "Tingkat laporan keuangan"  # fs_line "" = risk at FS level (e.
 # Working-paper refs a response may point at (C4 will index them all).
 KKP_REFS = {
     "JE-0": "Memo uji jurnal",
+    "JE-1": "Pemahaman proses jurnal",
     "JE-2": "Kelengkapan populasi jurnal",
     "JE-2B": "Saldo berjalan buku besar",
     "JE-3": "Penyaringan jurnal berisiko",

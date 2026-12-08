@@ -232,6 +232,16 @@ def test_workpaper_validation_and_result():
         wp.validate_data("finding", None, {"description": "x", "category": "Salah saji", "x": 1})
     with pytest.raises(ValueError):
         wp.validate_data("je_test", "J1", {"attributes": {"A": "yes"}})
+    d = wp.validate_data("je1", "13", {"description": "Jurnal manual ke pendapatan",
+                                       "evidence": "Kombinasi", "weakness": "Tidak"})  # fmt: skip
+    assert d == {"description": "Jurnal manual ke pendapatan", "evidence": "Kombinasi",
+                 "interviewee": "", "weakness": "Tidak", "wp_ref": ""}  # fmt: skip
+    for ref, data in (("14", {}), (None, {}), ("1", {"evidence": "Telepon"}),
+                      ("1", {"weakness": "Mungkin"})):  # fmt: skip
+        with pytest.raises(ValueError):
+            wp.validate_data("je1", ref, data)
+    memo = wp.validate_data("memo", "je0", {"system": "SAP B1", "approach": "JE-2, JE-3, JE-4"})
+    assert (memo["system"], memo["extraction"], memo["analytics_tool"]) == ("SAP B1", "", "")
     assert wp.validate_data("checklist", "acc-1", {"status": "done"}) == {
         "status": "done", "note": ""}  # fmt: skip
     with pytest.raises(ValueError):  # N/A needs a reason

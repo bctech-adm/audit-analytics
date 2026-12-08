@@ -203,6 +203,7 @@ def test_kkp_workbook_matches_sample_layout():
     wb = load_workbook(io.BytesIO(xlsx))
     assert wb.sheetnames == [
         "JE-0",
+        "JE-1",
         "JE-2",
         "JE-3",
         "JE-3B",
@@ -212,8 +213,12 @@ def test_kkp_workbook_matches_sample_layout():
         "Data_GL",
         "Legenda",
     ]
-    assert wb["JE-0"]["B24"].value == 13
-    assert (wb["JE-0"]["B27"].value, wb["JE-0"]["B28"].value) == (7, 6)
+    assert wb["JE-0"]["B28"].value == 13
+    assert (wb["JE-0"]["B31"].value, wb["JE-0"]["B32"].value) == (7, 6)
+    assert wb["JE-0"]["A15"].value == "SUMBER DATA & PENDEKATAN"
+    je1 = wb["JE-1"]  # no entries: every aspect listed, inputs empty
+    assert [je1.cell(4, k).value for k in (1, 2, 6)] == ["No", "Aspek", "Ada Kelemahan?"]
+    assert je1["A17"].value == 13 and je1["C17"].value is None
     assert wb["JE-2"]["B4"].value == 5_998_042_000
     assert wb["JE-2"]["A17"].value == "1101" and wb["JE-2"]["G17"].value == 1_609_400_000
     assert [wb["JE-3"].cell(18 + i, 4).value for i in range(10)] == [2, 5, 2, 3, 3, 1, 2, 3, 1, 1]
@@ -245,7 +250,27 @@ def test_kkp_workbook_fills_workpaper_entries():
     ticks = {"A": "✓", "B": "✗", "C": "✗", "D": "✓", "E": "✓"}
     wp = {
         "memo": [
-            {"ref": "je0", "data": {"scope": "Seluruh jurnal FY2026", "profit_per_tb": 4.85e9}}
+            {
+                "ref": "je0",
+                "data": {
+                    "scope": "Seluruh jurnal FY2026",
+                    "profit_per_tb": 4.85e9,
+                    "system": "SAP Business One",
+                    "analytics_tool": "IDEA 11",
+                },
+            }
+        ],
+        "je1": [
+            {
+                "ref": "7",
+                "data": {
+                    "description": "Sistem tidak memblokir maker = checker",
+                    "evidence": "Kombinasi",
+                    "interviewee": "Rina S. / IT",
+                    "weakness": "Ya",
+                    "wp_ref": "JE-6 #4",
+                },
+            }
         ],
         "je_test": [
             {
@@ -292,9 +317,16 @@ def test_kkp_workbook_fills_workpaper_entries():
     assert je4.cell(rows["GJ-0991"], 6).value == 95_600_000  # tested below priority -> appended
     assert (
         wb["JE-0"]["B13"].value == "Seluruh jurnal FY2026"
-        and wb["JE-0"]["B40"].value == "C. Hartono"
-        and wb["JE-0"]["B38"].value.startswith("A. Santoso (kedaluwarsa")
+        and wb["JE-0"]["B44"].value == "C. Hartono"
+        and wb["JE-0"]["B42"].value.startswith("A. Santoso (kedaluwarsa")
+        and (wb["JE-0"]["B16"].value, wb["JE-0"]["B19"].value) == ("SAP Business One", "IDEA 11")
+        and wb["JE-0"]["B18"].value is None
     )
+    je1 = wb["JE-1"]
+    assert [je1.cell(11, k).value for k in range(1, 8)] == [
+        7, "Pemisahan tugas pembuat – penyetuju (maker-checker)",
+        "Sistem tidak memblokir maker = checker", "Kombinasi", "Rina S. / IT", "Ya", "JE-6 #4",
+    ]  # fmt: skip
     assert wb["JE-5"]["B4"].value == 4.85e9 and wb["JE-5"]["B12"].value == "TS-01"
     assert wb["JE-6"]["D9"].value == "Pisah batas" and wb["JE-6"]["F9"].value == 1.75e9
     # A3: marks column at the end of JE-4/5/6, engagement legend + cross-refs on Legenda

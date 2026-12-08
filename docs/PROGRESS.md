@@ -1,6 +1,14 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/kkp-je-align`) - JE KKP gaps vs sample closed:**
+- Finding: the JE KKP export was already built from `docs/sample data/Contoh Isian KKP Uji Jurnal – PT Maju Bersama (fiktif).xlsx` (only the file itself was untracked); a label diff showed two real gaps, both closed (DECISIONS 2026-12-08)
+- JE-1 process understanding: `audit_engine/je1.py` (13 fixed aspects, evidence options, `is_complete`), `wp_entries kind=je1` (migration `0019_je1.sql`, ref = aspect 1–13), part of the sign-off `state_hash`; KKP sheet "JE-1" after JE-0 with dropdowns; C4 index row JE-1 (`n/13 aspek terdokumentasi`), `KKP_REFS` + review-note target `je1`; web tab "JE-1 Pemahaman proses" on `/kertas-kerja`
+- JE-0: memo fields `system, extraction, analytics_tool, approach` in a "SUMBER DATA & PENDEKATAN" block (rows 16–20); rows below shifted +4 (summary 28–36, conclusion 39, sign-offs 42–46)
+- Kept: A3 default legend, no "Dropdown options" sheet
+- Verified: make lint exit 0; make test exit 0: engine 330, api 31 unit, worker 8, web 58; API integration 39 passed twice on throwaway Postgres 17 (JE-1 save / 400 on aspect 14 / sheet JE-1 in export); make build + up, 0019 applied (constraint has `je1`), `scripts/smoke.py` OK, web `/kertas-kerja` 200
+- **Next:** D1 AP (aging, unrecorded liabilities search)
+
 **Done (2026-12-08, branch `feat/d1-ar-cycle`) - D1 AR cycle (first cycle of ROADMAP batch 7):**
 - Templates `ar-open-items` v1 (open invoices at balance date, invoice no unique, credit notes negative; defaults `aging`, `ar_confirmation_sample`) and `cash-receipts` v1 (dataset `receipts`)
 - Engine tests `ar_subsequent_receipts` (deterministic allocation: named invoice of same customer, then oldest open invoices; `uncollected` per invoice, `unapplied` per customer, WARNING if customer has no open invoice) and `ar_confirmation_sample` (key items >= `key_threshold` + MUS on net debit customer balances, credit balances listed); `aging` reused

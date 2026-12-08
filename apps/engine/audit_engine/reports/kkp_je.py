@@ -1,6 +1,7 @@
 """KKP Uji Jurnal (journal-entry testing working paper) as .xlsx. Pure: inputs -> bytes.
 
-Layout follows docs/sample data/Contoh Isian KKP Uji Jurnal: JE-0 memo, JE-2 integrity +
+Layout follows docs/sample data/Contoh Isian KKP Uji Jurnal: JE-0 memo, JE-1 process
+understanding (auditor input), JE-2 integrity +
 rollforward, JE-3 screening, JE-4/JE-5 attribute testing (auditor input), JE-6 findings
 register (auditor input), Data_GL with K1–K11 flags, Legenda. Analytics come from a finished
 audit run; yellow cells are for the auditor.
@@ -18,6 +19,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.worksheet import Worksheet
 
+from audit_engine.je1 import ASPECTS as JE1_ASPECTS
+from audit_engine.je1 import EVIDENCE as JE1_EVIDENCE
 from audit_engine.tests.je_risk_screening import CODES, CRITERIA, screen_lines
 
 MONEY = "#,##0;(#,##0);-"
@@ -101,8 +104,8 @@ def build_kkp_je(
     findings: persisted findings of the run by test_code, each ``{severity, summary, data}``.
     screening_params: the je_risk_screening params recorded on the run.
     provenance: run_id, filename, file_sha256, dataset_sha256, tb_dataset_sha256, generated_at.
-    workpaper: current auditor entries by kind (memo, je_test, topside, finding, signoff), each
-        ``{ref, data}``; filled into JE-0/4/5/6 instead of leaving the yellow cells empty.
+    workpaper: current auditor entries by kind (memo, je1, je_test, topside, finding, signoff),
+        each ``{ref, data}``; filled into JE-0/1/4/5/6 instead of leaving the yellow cells empty.
     evidence: attachments linked to JE-4/5/6 refs; given → a "Bukti" sheet lists them.
     tickmarks: A3 legend, marks and cross-refs (reports.tickmarks); given → a "Tick mark" column
         on JE-4/5/6 and the engagement legend + cross-refs on "Legenda".
@@ -118,6 +121,7 @@ def build_kkp_je(
     memo = (wp.get("memo") or [{"data": {}}])[0]["data"]
 
     _je0(wb.active, engagement, bal, rf_sum, scr, provenance, memo, wp.get("signoff", []))
+    _je1(wb.create_sheet("JE-1"), wp.get("je1", []))
     _je2(wb.create_sheet("JE-2"), bal, findings)
     if findings.get("gl_running_balance"):
         _je2b(wb.create_sheet("JE-2B"), findings["gl_running_balance"])
@@ -182,51 +186,79 @@ def _je0(ws, eng, bal, rf, scr, prov, memo, signoffs) -> None:
         "buku besar dan penyesuaian lain dalam penyusunan laporan keuangan.")  # fmt: skip
     _kv(ws, 13, "Cakupan", memo.get("scope") or None, inp=True)
 
-    ws["A15"] = "SUMBER DATA & INTEGRITAS (otomatis)"
+    ws["A15"] = "SUMBER DATA & PENDEKATAN"
     ws["A15"].font = BOLD
-    _kv(ws, 16, "Nama file data GL", prov.get("filename"))
-    _kv(ws, 17, "SHA-256 file asli", prov.get("file_sha256"))
-    _kv(ws, 18, "SHA-256 dataset GL (diverifikasi saat run)", prov.get("dataset_sha256"))
-    _kv(ws, 19, "SHA-256 dataset TB", prov.get("tb_dataset_sha256") or "— (TB tidak diunggah)")
-    _kv(ws, 20, "ID audit run", prov.get("run_id"))
-    _kv(ws, 21, "Dihasilkan", prov.get("generated_at"))
+    _kv(ws, 16, "Sistem / aplikasi", memo.get("system") or None, inp=True)
+    _kv(ws, 17, "Nama file data GL", prov.get("filename"))
+    _kv(ws, 18, "Tanggal ekstraksi & diekstrak oleh", memo.get("extraction") or None, inp=True)
+    _kv(ws, 19, "Alat analitik", memo.get("analytics_tool") or None, inp=True)
+    _kv(ws, 20, "Pendekatan", memo.get("approach") or None, inp=True)
+    _kv(ws, 21, "SHA-256 file asli (otomatis)", prov.get("file_sha256"))
+    _kv(ws, 22, "SHA-256 dataset GL (diverifikasi saat run)", prov.get("dataset_sha256"))
+    _kv(ws, 23, "SHA-256 dataset TB", prov.get("tb_dataset_sha256") or "— (TB tidak diunggah)")
+    _kv(ws, 24, "ID audit run", prov.get("run_id"))
+    _kv(ws, 25, "Dihasilkan", prov.get("generated_at"))
 
-    ws["A23"] = "RINGKASAN HASIL (otomatis)"
-    ws["A23"].font = BOLD
-    _kv(ws, 24, "Jumlah nomor jurnal dalam populasi", bal.get("journal_count"))
+    ws["A27"] = "RINGKASAN HASIL (otomatis)"
+    ws["A27"].font = BOLD
+    _kv(ws, 28, "Jumlah nomor jurnal dalam populasi", bal.get("journal_count"))
     if bal.get("derived_journal_count"):
-        _kv(ws, 22, "Catatan nomor jurnal", f"{bal['derived_journal_count']} nomor jurnal (AUTO-…) "
+        _kv(ws, 26, "Catatan nomor jurnal", f"{bal['derived_journal_count']} nomor jurnal (AUTO-…) "
             "dibentuk sistem karena data klien tidak memuat No Jurnal; keseimbangan per jurnal "
             "bergantung pada aturan pengelompokan yang dikonfirmasi auditor.")  # fmt: skip
-    _kv(ws, 25, "Kesimpulan integritas data (JE-2)", "='JE-2'!B12")
-    _kv(ws, 26, "Kesimpulan rollforward (JE-2)", "='JE-2'!B13")
-    _kv(ws, 27, "Jurnal terkena ≥1 kriteria risiko (JE-3)", scr.get("flagged_journals"))
-    _kv(ws, 28, f"Jurnal terkena ≥{scr.get('priority_min_criteria', 2)} kriteria (prioritas)",
+    _kv(ws, 29, "Kesimpulan integritas data (JE-2)", "='JE-2'!B12")
+    _kv(ws, 30, "Kesimpulan rollforward (JE-2)", "='JE-2'!B13")
+    _kv(ws, 31, "Jurnal terkena ≥1 kriteria risiko (JE-3)", scr.get("flagged_journals"))
+    _kv(ws, 32, f"Jurnal terkena ≥{scr.get('priority_min_criteria', 2)} kriteria (prioritas)",
         scr.get("priority_journals"))  # fmt: skip
-    _kv(ws, 29, "Jurnal diuji (JE-4)", "='JE-4'!B4")
-    _kv(ws, 30, "Jurnal top-side / konsolidasi diuji (JE-5)", "='JE-5'!B8")
-    _kv(ws, 31, "Jumlah temuan (JE-6)", "='JE-6'!B4")
-    _kv(ws, 32, "Temuan berupa indikasi kecurangan (JE-6)", "='JE-6'!B6")
+    _kv(ws, 33, "Jurnal diuji (JE-4)", "='JE-4'!B4")
+    _kv(ws, 34, "Jurnal top-side / konsolidasi diuji (JE-5)", "='JE-5'!B8")
+    _kv(ws, 35, "Jumlah temuan (JE-6)", "='JE-6'!B4")
+    _kv(ws, 36, "Temuan berupa indikasi kecurangan (JE-6)", "='JE-6'!B6")
 
-    ws["A34"] = "KESIMPULAN"
-    ws["A34"].font = BOLD
-    _kv(ws, 35, "Kesimpulan auditor", memo.get("conclusion") or None, inp=True)
-    ws.row_dimensions[35].height = 60
+    ws["A38"] = "KESIMPULAN"
+    ws["A38"].font = BOLD
+    _kv(ws, 39, "Kesimpulan auditor", memo.get("conclusion") or None, inp=True)
+    ws.row_dimensions[39].height = 60
 
-    _header(ws, 37, ["PENYUSUNAN & REVIEW", "Nama / Paraf", "Tanggal"])
+    _header(ws, 41, ["PENYUSUNAN & REVIEW", "Nama / Paraf", "Tanggal"])
     for i, who in enumerate(["Disusun oleh", "Direviu oleh (Senior)", "Direviu oleh (Manajer)",
                              "Direviu oleh (Partner)", "Direviu oleh (EQR, jika ada)"]):  # fmt: skip
-        ws.cell(38 + i, 1, who)
-        ws.cell(38 + i, 2).fill = INPUT_FILL
-        ws.cell(38 + i, 3).fill = INPUT_FILL
+        ws.cell(42 + i, 1, who)
+        ws.cell(42 + i, 2).fill = INPUT_FILL
+        ws.cell(42 + i, 3).fill = INPUT_FILL
     roles = ["prepared", "senior", "manager", "partner", "eqr"]
     for so in signoffs:
         if so["ref"] in roles:
-            r = 38 + roles.index(so["ref"])
+            r = 42 + roles.index(so["ref"])
             stale = " (kedaluwarsa - ada perubahan sesudah paraf)" if so.get("stale") else ""
             ws.cell(r, 2, so["data"]["name"] + stale)
             ws.cell(r, 3, so["data"]["date"])
     _widths(ws, [44, 80, 14])
+
+
+def _je1(ws, entries: list[dict]) -> None:
+    _title(ws, "JE-1 — Pemahaman Proses Jurnal & Pengendaliannya",
+           "Didokumentasikan dari inquiry dan walkthrough. Bagian ini menjadi dasar penentuan "
+           "karakteristik \"jurnal tidak biasa\" (JE-3) dan penilaian risiko pengabaian "
+           "pengendalian oleh manajemen.")  # fmt: skip
+    _header(ws, 4, ["No", "Aspek", "Uraian Hasil Pemahaman", "Sumber Bukti",
+                    "Pihak Diwawancarai (Nama / Jabatan / Tgl)", "Ada Kelemahan?", "Ref. KK"])  # fmt: skip
+    by_ref = {e["ref"]: e["data"] for e in entries}
+    end = 4 + len(JE1_ASPECTS)
+    for r, (ref, aspect) in enumerate(JE1_ASPECTS.items(), 5):
+        d = by_ref.get(ref, {})
+        vals = [int(ref), aspect, d.get("description"), d.get("evidence"), d.get("interviewee"),
+                d.get("weakness"), d.get("wp_ref")]  # fmt: skip
+        for k, v in enumerate(vals, 1):
+            c = ws.cell(r, k, v if v not in ("", None) else None)
+            c.alignment = WRAP
+            if k > 2:
+                c.fill = INPUT_FILL
+    _dropdown(ws, '"' + ",".join(JE1_EVIDENCE) + '"', f"D5:D{end}")
+    _dropdown(ws, '"Ya,Tidak"', f"F5:F{end}")
+    ws.freeze_panes = "C5"
+    _widths(ws, [5, 40, 70, 14, 30, 12, 12])
 
 
 def _je2(ws, bal, findings) -> None:

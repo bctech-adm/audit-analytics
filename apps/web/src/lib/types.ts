@@ -469,6 +469,7 @@ export type Tick = "✓" | "✗" | "N/A" | null;
 export type Attributes = Partial<Record<"A" | "B" | "C" | "D" | "E", Tick>>;
 export type WpKind =
   | "memo"
+  | "je1"
   | "je_test"
   | "topside"
   | "finding"
@@ -495,11 +496,26 @@ export interface WpEntry<T = Record<string, unknown>> {
 export interface MemoData {
   risk_ref?: string;
   scope?: string;
+  system?: string;
+  extraction?: string;
+  analytics_tool?: string;
+  approach?: string;
   conclusion?: string;
   profit_per_tb?: number | null;
   topside_net?: number | null;
   profit_per_fs?: number | null;
 }
+
+/** JE-1 process understanding for one fixed aspect (ref = aspect number). */
+export interface Je1Data {
+  description: string;
+  evidence: (typeof JE1_EVIDENCE)[number] | null;
+  interviewee: string;
+  weakness: "Ya" | "Tidak" | null;
+  wp_ref: string;
+}
+
+export const JE1_EVIDENCE = ["Inquiry", "Inspeksi", "Observasi", "Kombinasi"] as const;
 
 export interface JeTestData {
   attributes: Attributes;
@@ -553,7 +569,7 @@ export interface SignoffData {
   state_hash?: string;
 }
 
-export type NoteTarget = "je0" | "je4" | "je5" | "je6" | "paraf";
+export type NoteTarget = "je0" | "je1" | "je4" | "je5" | "je6" | "paraf";
 
 export interface ReviewNoteData {
   target_ref: NoteTarget;
@@ -773,6 +789,7 @@ export interface WorkpaperSummary {
 export interface Workpaper {
   entries: {
     memo: WpEntry<MemoData>[];
+    je1: WpEntry<Je1Data>[];
     je_test: WpEntry<JeTestData>[];
     topside: WpEntry<TopsideData>[];
     finding: WpEntry<FindingData>[];
@@ -786,6 +803,8 @@ export interface Workpaper {
   legend: LegendRow[];
   backlinks: Record<string, string[]>;
   summary: WorkpaperSummary;
+  /** JE-1 fixed aspects, ref -> label. */
+  je1_aspects: Record<string, string>;
   state_hash: string;
   latest_run_id: string | null;
 }
