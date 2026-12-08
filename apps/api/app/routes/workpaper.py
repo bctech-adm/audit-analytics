@@ -14,6 +14,7 @@ from typing import Literal
 import psycopg
 from audit_engine.adjustments import adjusted_tb
 from audit_engine.integrity.hashing import hash_records
+from audit_engine.je1 import ASPECTS as JE1_ASPECTS
 from audit_engine.lead_sheets import lead_sheets
 from audit_engine.mapping.fs_lines import FS_LINE_SET, FS_LINES
 from audit_engine.reports.analytical_review import build_analytical_review
@@ -43,6 +44,7 @@ SNAPSHOT_KEYS = ("posting_date", "debit_accounts", "credit_accounts", "criteria"
 class EntryIn(BaseModel):
     kind: Literal[
         "memo",
+        "je1",
         "je_test",
         "topside",
         "finding",
@@ -146,6 +148,7 @@ def build_workpaper(conn: psycopg.Connection, tenant_id, engagement_id) -> dict:
         "legend": legend(workpaper.latest(entries, "tickmark_legend"), cur["tickmark"]),
         "backlinks": backlinks(cur["xref"]),
         "summary": workpaper.summary(cur),
+        "je1_aspects": JE1_ASPECTS,
         "state_hash": h,
         "latest_run_id": run_id,
     }

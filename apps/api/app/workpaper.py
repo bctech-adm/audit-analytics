@@ -10,6 +10,7 @@ import json
 from typing import Literal
 
 from audit_engine.adjustments import check_lines
+from audit_engine.je1 import ASPECTS as JE1_ASPECTS
 from audit_engine.risks import check_risk
 from audit_engine.tickmarks import parse_target
 from pydantic import BaseModel, ConfigDict, Field
@@ -44,10 +45,24 @@ class Attributes(_Base):
 class MemoData(_Base):
     risk_ref: str = ""
     scope: str = ""
+    system: str = ""
+    extraction: str = ""  # extraction date & by whom
+    analytics_tool: str = ""
+    approach: str = ""
     conclusion: str = ""
     profit_per_tb: float | None = None
     topside_net: float | None = None
     profit_per_fs: float | None = None
+
+
+class Je1Data(_Base):
+    """JE-1 process understanding for one fixed aspect (ref = aspect number)."""
+
+    description: str = ""
+    evidence: Literal["Inquiry", "Inspeksi", "Observasi", "Kombinasi"] | None = None
+    interviewee: str = ""  # name / position / date
+    weakness: Literal["Ya", "Tidak"] | None = None
+    wp_ref: str = ""
 
 
 class JeTestData(_Base):
@@ -102,7 +117,7 @@ class SignoffData(_Base):
 class ReviewNoteData(_Base):
     """One message in a review-note thread; each reply is a new version of the same ref."""
 
-    target_ref: Literal["je0", "je4", "je5", "je6", "paraf"]  # KKP tab the note points at
+    target_ref: Literal["je0", "je1", "je4", "je5", "je6", "paraf"]  # KKP tab the note points at
     text: str = Field(min_length=1)
     status: Literal["open", "answered", "closed"] = "open"
 
@@ -186,6 +201,7 @@ class XrefData(_Base):
 
 MODELS: dict[str, type[_Base]] = {
     "memo": MemoData,
+    "je1": Je1Data,
     "je_test": JeTestData,
     "topside": TopsideData,
     "finding": FindingData,
@@ -209,6 +225,8 @@ def validate_data(kind: str, ref: str | None, data: dict) -> dict:
         raise ValueError(f"sign-off role must be one of {SIGNOFF_ROLES}")
     if kind == "memo" and ref not in (None, "je0"):
         raise ValueError("memo ref must be 'je0'")
+    if kind == "je1" and ref not in JE1_ASPECTS:
+        raise ValueError(f"aspek JE-1 harus salah satu dari 1–{len(JE1_ASPECTS)}")
     if kind in ("je_test", "topside") and not (ref or "").strip():
         raise ValueError(f"{kind} needs a ref")
     out = MODELS[kind].model_validate(data).model_dump(mode="json")

@@ -1,6 +1,6 @@
 "use client";
 
-// Working paper (KKP Uji Jurnal): JE-0 memo, JE-4 attribute tests, JE-5 top-side, JE-6 findings,
+// Working paper (KKP Uji Jurnal): JE-0 memo, JE-1 process understanding, JE-4 attribute tests, JE-5 top-side, JE-6 findings,
 // sign-off, review notes. Every save is a new insert-only version on the server (history kept, audit-logged).
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -17,6 +17,7 @@ import type {
   Engagement,
   Finding,
   FindingData,
+  Je1Data,
   JeTestData,
   JournalHit,
   MemoData,
@@ -28,6 +29,7 @@ import type {
   WpEntry,
   WpKind,
 } from "@/lib/types";
+import { JE1_EVIDENCE } from "@/lib/types";
 import {
   ATTRS,
   CATEGORIES,
@@ -48,6 +50,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "je4", label: "JE-4 Uji jurnal terpilih" },
   { key: "je5", label: "JE-5 Top-side & konsolidasi" },
   { key: "je6", label: "JE-6 Temuan" },
+  { key: "je1", label: "JE-1 Pemahaman proses" },
   { key: "je0", label: "JE-0 Memo & kesimpulan" },
   { key: "paraf", label: "Paraf & review" },
 ];
@@ -223,6 +226,7 @@ export default function WorkpaperPage() {
           marks={marks}
         />
       )}
+      {tab === "je1" && <Je1 aspects={d.wp.je1_aspects} entries={d.wp.entries.je1} save={save} />}
       {tab === "je0" && <Je0 memo={memo} save={save} />}
       {tab === "paraf" && <Signoff wp={d.wp} save={save} me={me} />}
       <Notes key={tab} target={tab} notes={notes.filter((n) => n.data.target_ref === tab)} save={save} me={me} />
@@ -776,8 +780,76 @@ function Je6({
   );
 }
 
+const SOURCE_FIELDS: { key: "system" | "extraction" | "analytics_tool" | "approach"; label: string; hint: string }[] = [
+  { key: "system", label: "Sistem / aplikasi", hint: "SAP Business One" },
+  { key: "extraction", label: "Tanggal ekstraksi & diekstrak oleh", hint: "20/01/2027 — Supervisor IT (disaksikan auditor)" },
+  { key: "analytics_tool", label: "Alat analitik", hint: "audit-analytics; Excel untuk dokumentasi" },
+  { key: "approach", label: "Pendekatan", hint: "1) Kelengkapan populasi (JE-2); 2) penyaringan K1–K11 (JE-3); 3) uji atribut (JE-4/5)" },
+];
+
+function Je1({ aspects, entries, save }: { aspects: Record<string, string>; entries: WpEntry<Je1Data>[]; save: SaveFn }) {
+  const done = entries.filter((e) => e.data.description.trim() && e.data.weakness).length;
+  return (
+    <section className="card space-y-3">
+      <p className="muted text-sm">
+        Dokumentasikan dari inquiry dan walkthrough; dasar penentuan karakteristik &quot;jurnal tidak biasa&quot; (JE-3).{" "}
+        {done}/{Object.keys(aspects).length} aspek terdokumentasi.
+      </p>
+      {Object.entries(aspects).map(([ref, label]) => (
+        <Je1Row key={ref} no={ref} label={label} entry={entries.find((e) => e.ref === ref)} save={save} />
+      ))}
+    </section>
+  );
+}
+
+function Je1Row({ no, label, entry, save }: { no: string; label: string; entry?: WpEntry<Je1Data>; save: SaveFn }) {
+  const blank: Je1Data = { description: "", evidence: null, interviewee: "", weakness: null, wp_ref: "" };
+  const [f, setF] = useState<Je1Data>({ ...blank, ...entry?.data });
+  const [ok, setOk] = useState(false);
+  return (
+    <div className="space-y-2 border-t border-black/10 pt-3 dark:border-white/15">
+      <p className="text-sm font-medium">
+        {no}. {label}
+      </p>
+      <textarea
+        className="input block min-h-16 w-full"
+        value={f.description}
+        onChange={(e) => setF({ ...f, description: e.target.value })}
+        placeholder="Uraian hasil pemahaman"
+      />
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <select className="input" value={f.evidence ?? ""} onChange={(e) => setF({ ...f, evidence: (e.target.value || null) as Je1Data["evidence"] })}>
+          <option value="">Sumber bukti…</option>
+          {JE1_EVIDENCE.map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+        <input className="input min-w-64 flex-1" value={f.interviewee} onChange={(e) => setF({ ...f, interviewee: e.target.value })} placeholder="Pihak diwawancarai (nama / jabatan / tgl)" />
+        <select className="input" value={f.weakness ?? ""} onChange={(e) => setF({ ...f, weakness: (e.target.value || null) as Je1Data["weakness"] })}>
+          <option value="">Ada kelemahan?</option>
+          <option>Ya</option>
+          <option>Tidak</option>
+        </select>
+        <input className="input w-28" value={f.wp_ref} onChange={(e) => setF({ ...f, wp_ref: e.target.value })} placeholder="Ref. KK" />
+        <button className="btn" onClick={async () => setOk(!!(await save("je1", no, f)))}>
+          Simpan
+        </button>
+        {ok && <span>Tersimpan.</span>}
+      </div>
+    </div>
+  );
+}
+
 function Je0({ memo, save }: { memo: MemoData; save: SaveFn }) {
-  const [f, setF] = useState({ risk_ref: memo.risk_ref ?? "", scope: memo.scope ?? "", conclusion: memo.conclusion ?? "" });
+  const [f, setF] = useState({
+    risk_ref: memo.risk_ref ?? "",
+    scope: memo.scope ?? "",
+    conclusion: memo.conclusion ?? "",
+    system: memo.system ?? "",
+    extraction: memo.extraction ?? "",
+    analytics_tool: memo.analytics_tool ?? "",
+    approach: memo.approach ?? "",
+  });
   const [ok, setOk] = useState(false);
   return (
     <section className="card space-y-3">
@@ -789,6 +861,13 @@ function Je0({ memo, save }: { memo: MemoData; save: SaveFn }) {
         <span className="text-sm font-medium">Cakupan</span>
         <textarea className="input block min-h-16 w-full" value={f.scope} onChange={(e) => setF({ ...f, scope: e.target.value })} />
       </label>
+      <h3 className="text-sm font-semibold">Sumber data & pendekatan</h3>
+      {SOURCE_FIELDS.map((x) => (
+        <label key={x.key} className="block space-y-1">
+          <span className="text-sm font-medium">{x.label}</span>
+          <input className="input block w-full" value={f[x.key]} onChange={(e) => setF({ ...f, [x.key]: e.target.value })} placeholder={x.hint} />
+        </label>
+      ))}
       <label className="block space-y-1">
         <span className="text-sm font-medium">Kesimpulan auditor</span>
         <textarea className="input block min-h-28 w-full" value={f.conclusion} onChange={(e) => setF({ ...f, conclusion: e.target.value })} />

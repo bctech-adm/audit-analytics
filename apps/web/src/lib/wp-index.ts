@@ -15,7 +15,7 @@ export const STATUS_TONE: Record<IndexStatus, "none" | "warning" | "good"> = {
 
 // Page (under /engagements/{id}) that holds each KKP ref; "" = the engagement dashboard.
 const REF_PAGE: Record<string, string> = {
-  "JE-0": "kertas-kerja", "JE-4": "kertas-kerja", "JE-5": "kertas-kerja", "JE-6": "kertas-kerja",
+  "JE-0": "kertas-kerja", "JE-1": "kertas-kerja", "JE-4": "kertas-kerja", "JE-5": "kertas-kerja", "JE-6": "kertas-kerja",
   "JE-2": "", "JE-2B": "", "JE-3": "", "JE-3B": "",
   C2: "materialitas", LS: "lead-sheet", AR: "analitis", AJE: "penyesuaian", SAD: "sad",
   RR: "risiko", CL: "tahapan", EV: "bukti",

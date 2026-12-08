@@ -2,13 +2,15 @@
 notes, preparer and reviewer. Pure: the caller loads the entries, the latest run's tests and the
 evidence list.
 
-JE-0..JE-6 share one sign-off set (the KKP Uji Jurnal is signed as a whole). Other papers have no
+JE-0..JE-6 (incl. JE-1) share one sign-off set (the KKP Uji Jurnal is signed as a whole). Other papers have no
 sign-off yet: their preparer is the author of the latest entry and the reviewer is empty.
 """
 
 from __future__ import annotations
 
 from audit_engine.checklists import CLOSED, ITEMS
+from audit_engine.je1 import ASPECTS as JE1_ASPECTS
+from audit_engine.je1 import is_complete
 from audit_engine.risks import KKP_REFS
 
 STATUSES = ("not_started", "in_progress", "done")
@@ -19,7 +21,14 @@ RUN_SHEETS = {
     "JE-3": ("je_risk_screening",),
     "JE-3B": ("contra_accounts",),
 }
-NOTE_TARGETS = {"je0": "JE-0", "paraf": "JE-0", "je4": "JE-4", "je5": "JE-5", "je6": "JE-6"}
+NOTE_TARGETS = {
+    "je0": "JE-0",
+    "je1": "JE-1",
+    "paraf": "JE-0",
+    "je4": "JE-4",
+    "je5": "JE-5",
+    "je6": "JE-6",
+}
 EVIDENCE_TARGETS = {"je_test": "JE-4", "topside": "JE-5", "finding": "JE-6", "fs_line": "LS"}
 REVIEW_SLOTS = ("eqr", "partner", "manager", "senior")  # highest level first
 TITLES = {
@@ -29,7 +38,7 @@ TITLES = {
     "CL": "Checklist tahapan",
     "EV": "Bukti audit",
 }
-ORDER = ["JE-0", "JE-2", "JE-2B", "JE-3", "JE-3B", "JE-4", "JE-5", "JE-6",
+ORDER = ["JE-0", "JE-1", "JE-2", "JE-2B", "JE-3", "JE-3B", "JE-4", "JE-5", "JE-6",
          "C2", "LS", "AR", "AJE", "SAD", "RR", "CL", "EV"]  # fmt: skip
 
 
@@ -111,6 +120,10 @@ def build_index(
         "EV": {"status": _count_status(len(evidence), 0), "items": len(evidence),
                "detail": "Lampiran di semua ref"},
     }  # fmt: skip
+    je1_done = sum(is_complete(e["data"]) for e in cur["je1"])
+    rows["JE-1"] = {"status": _count_status(len(cur["je1"]), len(JE1_ASPECTS) - je1_done),
+                    "items": len(cur["je1"]),
+                    "detail": f"{je1_done}/{len(JE1_ASPECTS)} aspek terdokumentasi"}  # fmt: skip
     for ref, codes in RUN_SHEETS.items():
         ran = bool(tests & set(codes))
         rows[ref] = {"status": "done" if ran else "not_started", "items": None,

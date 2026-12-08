@@ -3,7 +3,7 @@
 from audit_engine.checklists import ITEMS
 from audit_engine.wp_index import ORDER, build_index
 
-KINDS = ("memo", "je_test", "topside", "finding", "signoff", "review_note", "adjustment",
+KINDS = ("memo", "je1", "je_test", "topside", "finding", "signoff", "review_note", "adjustment",
          "materiality", "checklist", "risk")  # fmt: skip
 
 
@@ -33,6 +33,8 @@ def test_empty_engagement_lists_every_ref_not_started():
 def test_counts_status_notes_evidence_and_signoffs():
     cur = empty()
     cur["memo"] = [entry(1, "memo", "je0", {"conclusion": "OK"})]
+    cur["je1"] = [entry(19, "je1", "1", {"description": "SJ dari modul Sales", "weakness": "Tidak"}),
+                  entry(20, "je1", "7", {"description": "", "weakness": "Ya"})]  # fmt: skip
     cur["je_test"] = [entry(2, "je_test", "J1", {}, result="Memuaskan"),
                       entry(3, "je_test", "J2", {}, result="Belum selesai")]  # fmt: skip
     cur["topside"] = [entry(4, "topside", "T1", {}, result="Pengecualian")]
@@ -60,6 +62,8 @@ def test_counts_status_notes_evidence_and_signoffs():
     r = by_ref(build_index(cur, ["je_balance", "tb_rollforward"], evidence, True))
 
     assert r["JE-0"]["status"] == "done" and r["JE-0"]["open_notes"] == 1  # paraf note
+    assert (r["JE-1"]["items"], r["JE-1"]["status"]) == (2, "in_progress")
+    assert r["JE-1"]["detail"] == "1/13 aspek terdokumentasi"
     assert (r["JE-2"]["status"], r["JE-2B"]["status"]) == ("done", "done")
     assert (r["JE-3"]["status"], r["JE-3B"]["status"]) == ("not_started", "not_started")
     assert (r["JE-4"]["items"], r["JE-4"]["status"], r["JE-4"]["open_notes"]) == (
