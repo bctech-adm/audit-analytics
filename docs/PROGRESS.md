@@ -1,6 +1,15 @@
 # Progress
 
 ## Current
+**Done (2026-12-08, branch `feat/d1-fixed-assets`, stacked on `feat/d1-ap-cycle`) - D1 fixed assets:**
+- Template `fixed-asset-register` v1 (default tests `fa_depreciation_recalc`, `fa_additions_disposals`)
+- Engine: `fa_depreciation_recalc` (straight-line recalc, whole months from acquisition month, charge + accum vs register, tolerance 1.0; `Saldo Menurun` listed as not recalculated) and `fa_additions_disposals` (cost roll-forward, additions to vouch ≥ threshold, disposal gain/(loss) recalc, register anomalies); shared helper `tests/_fa.py`
+- API pins `period_start` / `as_of` from the engagement; web greys out `fa_` tests on other templates
+- Docs AUDIT-TESTS.md (fixed-asset section), API.md, DECISIONS.md; fixture `scripts/fixtures/fa/far_maju_bersama.csv`
+- Verified: make lint exit 0; make test exit 0: engine 349, api 31 unit, worker 8, web 60; API integration 41 passed twice on throwaway Postgres 17 (new `test_fa_cycle_period_from_engagement`)
+- Not done: declining-balance recalculation; tie-out of register totals to TB / lead sheet; `threshold` not derived from materiality; make build + smoke not run for this branch
+- **Next:** push/PR `feat/d1-ap-cycle` then this branch; then D1 inventory (or FA-to-TB tie-out)
+
 **Done (2026-12-08, branch `feat/d1-ap-cycle`) - D1 AP cycle:**
 - Templates `ap-open-items` v1 (open supplier invoices at balance date, invoice no not unique, debit notes negative; default `aging`) and `cash-disbursements` v1 (dataset `payments`, optional `invoice_date` from the payment's support)
 - Engine test `ap_unrecorded_liabilities` (named-invoice payments pay only that invoice, unknown invoice → unmatched; then unreferenced payments FIFO per supplier; `kind=unmatched` per payment row, basis `invoice_before_as_of`/`inspect` WARNING, `invoice_after_as_of`/`below_threshold` INFO); `aging` reused

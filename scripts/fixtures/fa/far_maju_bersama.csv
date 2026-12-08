@@ -1,0 +1,7 @@
+No Aset,Nama Aset,Kelompok Aset,Tanggal Perolehan,Harga Perolehan,Umur Manfaat (bulan),Nilai Sisa,Metode Penyusutan,Beban Penyusutan Periode,Akumulasi Penyusutan,Tanggal Pelepasan,Hasil Pelepasan,Laba/(Rugi) Pelepasan
+AT-TNH-0001,Tanah Kawasan Industri Cikarang,Tanah,2020-01-10,1000000000,,,,0,0,,,
+AT-KND-0007,Toyota Hilux B 9123 XY,Kendaraan,2025-03-14,480000000,48,0,Garis Lurus,120000000,220000000,,,
+AT-MSN-0012,Mesin Cetak Offset,Mesin,2026-07-01,120000000,12,0,Garis Lurus,50000000,60000000,,,
+AT-KND-0003,Truk Engkel B 9001 XA,Kendaraan,2025-01-01,240000000,24,0,Garis Lurus,30000000,150000000,2026-04-15,100000000,10000000
+AT-INV-0020,Laptop Finance,Inventaris,2023-01-01,60000000,12,0,Garis Lurus,0,60000000,,,
+AT-BGN-0002,Gedung Kantor,Bangunan,2024-01-01,500000000,240,0,Saldo Menurun,50000000,140000000,,,

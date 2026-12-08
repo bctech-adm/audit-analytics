@@ -68,6 +68,18 @@ With an engagement the API sets `as_of` = engagement balance date for `aging` an
 
 Reference fixture: `scripts/fixtures/ap/*_maju_bersama.csv`.
 
+## Cycle tests — fixed assets (D1)
+Template `fixed-asset-register` v1: one row per asset held at period start, acquired or disposed in the period. Roles `id`=asset_no (unique), `date`=acquisition_date, `amount`=cost, optional `life_months` (empty/0 = not depreciated, e.g. land), `residual`, `method` (`Garis Lurus` (default) / `Saldo Menurun`), `depreciation` (charge for the period), `accum` (accumulated depreciation at the balance date, or at disposal), `disposal_date`, `proceeds`, `gain_loss`; default tests `fa_depreciation_recalc` + `fa_additions_disposals`.
+With an engagement the API sets `period_start` = engagement period start and `as_of` = balance date for both tests. Without: `as_of` = latest acquisition/disposal date, `period_start` = 1 January of that year; `period_start` after `as_of` is an error.
+Depreciation convention: straight line, whole months, from the acquisition month (`first_month="next"`: the month after) up to the month before the disposal month, capped at life and residual.
+
+| code | needs | what it finds |
+|---|---|---|
+| `fa_depreciation_recalc` | id, date, amount, life_months | per straight-line asset held in the period: expected accum at `as_of` and expected charge (accum at `as_of` − accum at the day before `period_start`) vs the register's `depreciation` / `accum`; `kind=difference` WARNING when either differs by more than `tolerance` (1.0); `kind=not_recalculated` INFO for other methods; `kind=summary` totals (client vs expected charge/accum, fully depreciated count) |
+| `fa_additions_disposals` | id, date, amount | `kind=summary` cost roll-forward opening + additions − disposals = closing; `kind=addition` per acquisition in the period, `basis` `vouch` WARNING (cost ≥ `threshold`, default 0) or `below_threshold` INFO; `kind=disposal` per disposal in the period: gain/(loss) = proceeds − (cost − accum at disposal: the register's, else straight-line recalculated), WARNING when the register's `gain_loss` differs by more than `tolerance`; `kind=anomaly` WARNING `acquired_after_as_of`, `disposal_before_acquisition`, `disposed_after_as_of`, `proceeds_without_disposal`; INFO `disposed_before_period` |
+
+Reference fixture: `scripts/fixtures/fa/far_maju_bersama.csv`.
+
 Auxiliary datasets: `@register(..., datasets=["tb"])`; the engine passes `params["_datasets"][name] = (df, roles)` (never persisted). Reference fixture: `scripts/fixtures/je/*_maju_bersama.csv` reproduces the sample KKP numbers.
 
 ## Adding a test

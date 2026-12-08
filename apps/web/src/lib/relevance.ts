@@ -20,6 +20,7 @@ export function irrelevantReason(
   if (testCode.startsWith("ap_") && templateCode !== "ap-open-items") return "khusus Daftar Utang Usaha";
   if (testCode === "ap_unrecorded_liabilities" && !hasPayments)
     return "Pengeluaran Kas ke Pemasok belum ada di penugasan";
+  if (testCode.startsWith("fa_") && templateCode !== "fixed-asset-register") return "khusus Daftar Aset Tetap";
   if (testCode === "tb_rollforward" && !hasTb) return "Neraca Saldo (TB) belum ada di penugasan";
   if (templateCode !== "general-ledger") return null;
   if (testCode === "gl_running_balance" && !upload.mapping?.rules.some((r) => r.target_field === "balance"))

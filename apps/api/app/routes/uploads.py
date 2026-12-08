@@ -478,6 +478,14 @@ def enqueue_audit(
         for code in ("aging", "ar_subsequent_receipts", "ap_unrecorded_liabilities"):
             if code in codes:
                 params[code] = {"as_of": eng["balance_date"].isoformat(), **params.get(code, {})}
+    if eng and tpl["code"] == "fixed-asset-register":  # the engagement's period
+        period = {
+            "period_start": eng["period_start"].isoformat(),
+            "as_of": eng["balance_date"].isoformat(),
+        }
+        for code in ("fa_depreciation_recalc", "fa_additions_disposals"):
+            if code in codes:
+                params[code] = {**period, **params.get(code, {})}
     if eng and "je_risk_screening" in codes:
         params["je_risk_screening"] = {
             **screening_params(eng),

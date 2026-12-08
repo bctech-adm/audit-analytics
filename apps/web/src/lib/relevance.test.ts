@@ -49,4 +49,10 @@ describe("irrelevantReason", () => {
     expect(ap("ap-open-items", false)).not.toBeNull();
     expect(ap("ar-open-items", true)).not.toBeNull();
   });
+
+  it("limits fixed-asset tests to the fixed-asset register", () => {
+    const fa = (tpl: string) => irrelevantReason("fa_depreciation_recalc", tpl, mapped("rename"), false);
+    expect(fa("fixed-asset-register")).toBeNull();
+    expect(fa("ap-open-items")).not.toBeNull();
+  });
 });

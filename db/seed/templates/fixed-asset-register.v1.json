@@ -1,0 +1,170 @@
+{
+  "code": "fixed-asset-register",
+  "version": 1,
+  "name": "Daftar Aset Tetap",
+  "description": "Register aset tetap periode berjalan: satu baris per aset yang dimiliki pada awal periode, diperoleh, atau dilepas selama periode.",
+  "roles": {
+    "id": "asset_no",
+    "description": "description",
+    "date": "acquisition_date",
+    "amount": "cost",
+    "life_months": "useful_life_months",
+    "residual": "residual_value",
+    "method": "method",
+    "depreciation": "depreciation",
+    "accum": "accumulated_depreciation",
+    "disposal_date": "disposal_date",
+    "proceeds": "disposal_proceeds",
+    "gain_loss": "gain_loss"
+  },
+  "default_tests": [
+    "fa_depreciation_recalc",
+    "fa_additions_disposals"
+  ],
+  "cross_rules": [],
+  "fields": [
+    {
+      "key": "asset_no",
+      "label": "No Aset",
+      "data_type": "text",
+      "required": true,
+      "unique": true,
+      "rules": {},
+      "guidance": "Nomor/kode aset di register (unik).",
+      "example": "AT-KND-0007"
+    },
+    {
+      "key": "description",
+      "label": "Nama Aset",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Uraian aset.",
+      "example": "Toyota Hilux B 9123 XY"
+    },
+    {
+      "key": "asset_class",
+      "label": "Kelompok Aset",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Kelompok aset (Tanah, Bangunan, Mesin, Kendaraan, Inventaris).",
+      "example": "Kendaraan"
+    },
+    {
+      "key": "acquisition_date",
+      "label": "Tanggal Perolehan",
+      "data_type": "date",
+      "required": true,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal aset diperoleh / siap digunakan (awal penyusutan).",
+      "example": "2025-03-14"
+    },
+    {
+      "key": "cost",
+      "label": "Harga Perolehan",
+      "data_type": "currency",
+      "required": true,
+      "unique": false,
+      "rules": {
+        "min": 0
+      },
+      "guidance": "Harga perolehan aset.",
+      "example": "420000000.00"
+    },
+    {
+      "key": "useful_life_months",
+      "label": "Umur Manfaat (bulan)",
+      "data_type": "number",
+      "required": false,
+      "unique": false,
+      "rules": {
+        "min": 0
+      },
+      "guidance": "Umur manfaat dalam bulan. Kosong atau 0 = tidak disusutkan (tanah).",
+      "example": "48"
+    },
+    {
+      "key": "residual_value",
+      "label": "Nilai Sisa",
+      "data_type": "currency",
+      "required": false,
+      "unique": false,
+      "rules": {
+        "min": 0
+      },
+      "guidance": "Nilai residu di akhir umur manfaat (kosong = 0).",
+      "example": "0.00"
+    },
+    {
+      "key": "method",
+      "label": "Metode Penyusutan",
+      "data_type": "text",
+      "required": false,
+      "unique": false,
+      "rules": {
+        "in": [
+          "Garis Lurus",
+          "Saldo Menurun"
+        ]
+      },
+      "guidance": "Garis Lurus (kosong = Garis Lurus) atau Saldo Menurun.",
+      "example": "Garis Lurus"
+    },
+    {
+      "key": "depreciation",
+      "label": "Beban Penyusutan Periode",
+      "data_type": "currency",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Beban penyusutan aset untuk periode berjalan menurut register.",
+      "example": "105000000.00"
+    },
+    {
+      "key": "accumulated_depreciation",
+      "label": "Akumulasi Penyusutan",
+      "data_type": "currency",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Akumulasi penyusutan per tanggal neraca (atau per tanggal pelepasan untuk aset yang dilepas).",
+      "example": "192500000.00"
+    },
+    {
+      "key": "disposal_date",
+      "label": "Tanggal Pelepasan",
+      "data_type": "date",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Tanggal aset dijual/dihapus (kosong jika masih dimiliki).",
+      "example": "2026-09-30"
+    },
+    {
+      "key": "disposal_proceeds",
+      "label": "Hasil Pelepasan",
+      "data_type": "currency",
+      "required": false,
+      "unique": false,
+      "rules": {
+        "min": 0
+      },
+      "guidance": "Hasil penjualan aset yang dilepas (0 jika dihapus).",
+      "example": "150000000.00"
+    },
+    {
+      "key": "gain_loss",
+      "label": "Laba/(Rugi) Pelepasan",
+      "data_type": "currency",
+      "required": false,
+      "unique": false,
+      "rules": {},
+      "guidance": "Laba (positif) atau rugi (negatif) pelepasan yang dicatat.",
+      "example": "-12500000.00"
+    }
+  ]
+}
