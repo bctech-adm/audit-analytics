@@ -14,3 +14,8 @@ updates:
     directory: /apps/web
     schedule: { interval: weekly }
     groups: { minor-and-patch: { update-types: [minor, patch] } }
+    ignore:
+      # runtime is Node 22 (node:22-alpine); types must not describe newer APIs
+      - { dependency-name: "@types/node", update-types: ["version-update:semver-major"] }
+      # eslint-config-next peer-requires typescript <6.1 (see docs/DECISIONS.md)
+      - { dependency-name: typescript, update-types: ["version-update:semver-major"] }
