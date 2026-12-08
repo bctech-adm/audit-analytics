@@ -475,7 +475,10 @@ export type WpKind =
   | "signoff"
   | "review_note"
   | "adjustment"
-  | "checklist";
+  | "checklist"
+  | "tickmark_legend"
+  | "tickmark"
+  | "xref";
 
 export interface WpEntry<T = Record<string, unknown>> {
   id: number;
@@ -776,7 +779,12 @@ export interface Workpaper {
     signoff: WpEntry<SignoffData>[];
     review_note: WpEntry<ReviewNoteData>[];
     adjustment: WpEntry<AdjustmentData>[];
+    tickmark: WpEntry<TickmarkData>[];
+    xref: WpEntry<XrefData>[];
   };
+  /** A3: engagement legend (defaults + added symbols) and target -> cross-refs pointing at it. */
+  legend: LegendRow[];
+  backlinks: Record<string, string[]>;
   summary: WorkpaperSummary;
   state_hash: string;
   latest_run_id: string | null;
@@ -911,4 +919,26 @@ export interface PortfolioRow {
   signoff_level: number;
   signoff_levels: number;
   days_to_report: number | null;
+}
+
+/** A3 tick marks: a target is a working-paper item "kind:ref" (je_test:GJ-1, fs_line:kas_setara_kas). */
+export type TargetKind = "je_test" | "topside" | "finding" | "fs_line" | "adjustment";
+
+export interface LegendRow {
+  symbol: string;
+  meaning: string;
+  default: boolean;
+  used: number;
+}
+
+export interface TickmarkData {
+  symbols: string[];
+  note: string;
+  deleted?: boolean;
+}
+
+export interface XrefData {
+  from_ref: string;
+  to_ref: string;
+  deleted?: boolean;
 }

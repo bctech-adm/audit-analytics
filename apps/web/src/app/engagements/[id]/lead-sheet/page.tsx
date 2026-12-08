@@ -6,10 +6,11 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { TickMarks, useHashTarget } from "@/components/tickmarks";
 import { ErrorBox, Hash, StatusLine } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
 import { formatRp } from "@/lib/je";
-import type { LeadSheetAmounts, LeadSheetRow, LeadSheets } from "@/lib/types";
+import type { LeadSheetAmounts, LeadSheetRow, LeadSheets, Workpaper } from "@/lib/types";
 
 const COLS: [keyof LeadSheetAmounts, string][] = [
   ["py", "PY (saldo awal)"],
@@ -48,6 +49,7 @@ function Accounts({ rows, id }: { rows: LeadSheetRow[]; id: string }) {
 export default function LeadSheetPage() {
   const { id } = useParams<{ id: string }>();
   const [ls, setLs] = useState<LeadSheets | null>(null);
+  const [wp, setWp] = useState<Workpaper | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
@@ -55,7 +57,11 @@ export default function LeadSheetPage() {
     api<LeadSheets>(`/engagements/${id}/lead-sheets`)
       .then(setLs)
       .catch((e) => setError(errorText(e)));
+    api<Workpaper>(`/engagements/${id}/workpaper`)
+      .then(setWp)
+      .catch((e) => setError(errorText(e)));
   }, [id]);
+  useHashTarget(!!ls && !!wp);
 
   const toggle = (code: string) => {
     const next = new Set(open);
@@ -112,7 +118,14 @@ export default function LeadSheetPage() {
           </thead>
           <tbody>
             {ls.lines.map((g) => (
-              <LineRows key={g.code} g={g} id={id} open={open.has(g.code)} onToggle={() => toggle(g.code)} />
+              <LineRows
+                key={g.code}
+                g={g}
+                id={id}
+                open={open.has(g.code)}
+                onToggle={() => toggle(g.code)}
+                marks={wp && <TickMarks eid={id} wp={wp} target={`fs_line:${g.code}`} />}
+              />
             ))}
             {ls.unmapped.length > 0 && (
               <LineRows
@@ -135,13 +148,30 @@ export default function LeadSheetPage() {
 
 type Group = { code: string; name: string; section: string; accounts: LeadSheetRow[]; totals: LeadSheetAmounts | null };
 
-function LineRows({ g, id, open, onToggle }: { g: Group; id: string; open: boolean; onToggle: () => void }) {
+function LineRows({
+  g,
+  id,
+  open,
+  onToggle,
+  marks,
+}: {
+  g: Group;
+  id: string;
+  open: boolean;
+  onToggle: () => void;
+  marks?: React.ReactNode;
+}) {
   return (
     <>
-      <tr className="cursor-pointer" onClick={onToggle}>
+      <tr className="cursor-pointer" onClick={onToggle} id={g.code ? `fs_line:${g.code}` : undefined}>
         <td className="muted text-sm">{g.section}</td>
         <td>
           {open ? "▾" : "▸"} {g.name} <span className="muted text-sm">({g.accounts.length} akun)</span>
+          {marks && (
+            <div className="mt-1" onClick={(e) => e.stopPropagation()}>
+              {marks}
+            </div>
+          )}
         </td>
         {g.totals ? <Amounts v={g.totals} /> : <td colSpan={COLS.length} />}
       </tr>

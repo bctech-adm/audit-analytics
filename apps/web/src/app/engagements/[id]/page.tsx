@@ -254,6 +254,9 @@ export default function EngagementPage() {
           <Link className="btn-hero" href={`/engagements/${eng.id}/bukti`}>
             Bukti audit
           </Link>
+          <Link className="btn-hero" href={`/engagements/${eng.id}/tickmark`}>
+            Tick mark &amp; referensi
+          </Link>
           {run && (
             <Link
               className="btn-hero"

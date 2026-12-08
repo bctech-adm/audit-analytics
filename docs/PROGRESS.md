@@ -1,11 +1,18 @@
 # Progress
 
 ## Current
+**Done (2026-12-08) - A3 tick marks & cross-references (batch 6 complete), branch `feat/tickmarks`, not committed yet:**
+- DB `0018_tickmarks.sql`: wp_entries kinds `tickmark_legend`, `tickmark`, `xref` (insert-only, lock trigger applies)
+- Engine `audit_engine/tickmarks.py` (pure: DEFAULT_LEGEND ✓ Σ ↔ ⊗, `parse_target` "kind:ref", `legend()` overlay + usage, `backlinks()`); `reports/tickmarks.py` (marks text + legend/xref section); KKP JE gets a "Tick mark" column on JE-4/5/6 + legend/xrefs on "Legenda" (row 17+); lead sheets get the column on LS-0, marks on each LS-n and a "Legenda" sheet
+- API: `POST /workpaper` accepts the 3 kinds with server checks (target exists, symbols in legend, legend symbol in use → 409, xref duplicate → 409); `GET /workpaper` adds `legend` + `backlinks`; marks/xrefs count in `state_hash`; docs API.md, DATA-MODEL.md, DECISIONS.md
+- Web: `/engagements/[id]/tickmark` (mark editor, xrefs, legend CRUD, lists), inline `<TickMarks>` on JE-4/5/6 rows, lead-sheet lines and adjustments with clickable → / ← refs (`#kind:ref` switches KKP tab and scrolls), dashboard button
+- Verified: make lint exit 0; make test exit 0: engine 324, api 31 unit, worker 8, web 57; tsc OK; API integration 38 passed twice on throwaway Postgres 17 (new `test_tickmarks_legend_xrefs_and_kkp`); make build + up, 0018 applied, `scripts/smoke.py` OK, live `/workpaper` legend = defaults, `lead-sheets.xlsx` 200, web `/tickmark` 200. No marks written to local data (insert-only)
+- **Next:** review `git diff apps/worker/uv.lock` (still unexplained), commit A3 (`feat: tick marks & cross-references (A3)`), push + PR. ROADMAP batches 1-6 then all done; pick the next roadmap item with the user
+
 **Done (2026-12-08) - repo on GitHub + dependency cleanup:**
 - Remote `origin` = github.com/bctech-adm/audit-analytics; PR #13 (`feat/je-testing`, batches 1-5 incl. C6) merged; Dependabot PRs #1-#8, #10-#12 merged, #9 (TypeScript 7) closed with ignore; PR #14 (`chore/deps-sync`) merged: `@types/node` back to 22.20.7, dependabot ignores semver-major for `@types/node` + `typescript`, api `rq>=3.0.1` / `redis>=8.2.0`. CI on main green
 - Open item: `apps/worker/uv.lock` shows as modified locally after the merges (probably re-resolved by `uv` because Dependabot bumped `apps/worker/pyproject.toml` without updating the lock). Not inspected (lockfile reads are denied); review with `git diff apps/worker/uv.lock` and commit if it only reflects the pyproject bumps
 
-- **Next:** A3 tick marks & cross-references (last item of ROADMAP batch 6) on branch `feat/tickmarks`. Questions asked, not yet answered (proposed defaults): 1) marks attach to working-paper items (JE-4/5 rows, JE-6 findings, lead-sheet lines, AJE), not raw GL lines; 2) one legend per engagement, seeded with ✓ Σ ↔ ⊗, extendable, symbol not removable while used; 3) cross-ref = one-way `{from_ref, to_ref}`, backlinks shown on the target, clickable; 4) KKP exports get a "Legenda" sheet + a marks column
 
 **Done (2026-12-08) - C6 partner portfolio (batch 5 complete):**
 - DB `0017_report_date.sql`: nullable `engagements.report_date` (POST/PATCH, logged `engagement.update`)

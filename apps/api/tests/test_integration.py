@@ -1180,6 +1180,83 @@ def test_evidence_attach_dedup_integrity_and_kkp(client):
     assert attach("fs_line", "piutang_usaha").status_code == 409
 
 
+def test_tickmarks_legend_xrefs_and_kkp(client):
+    tpls = {t["code"]: t for t in client.get("/templates", headers=H).json()}
+    r = client.post("/engagements", headers=H, json={
+        "client_name": f"PT TM {uuid.uuid4().hex[:6]}", "period_start": "2025-01-01",
+        "period_end": "2025-12-31",
+    })  # fmt: skip
+    eid = r.json()["id"]
+    url = f"/engagements/{eid}/workpaper"
+
+    def post(kind, ref=None, **data):
+        return client.post(url, headers=H, json={"kind": kind, "ref": ref, "author": "auditor",
+                                                 "data": data})  # fmt: skip
+
+    def wp():
+        return client.get(url, headers=H).json()
+
+    assert [s["symbol"] for s in wp()["legend"]] == ["✓", "Σ", "↔", "⊗"]
+    fnd = post("finding", description="Selisih kas", category="Salah saji").json()["ref"]
+    t = f"finding:{fnd}"
+    assert post("tickmark", "finding:99", symbols=["✓"]).status_code == 400  # no such item
+    assert post("tickmark", "raw_row:1", symbols=["✓"]).status_code == 400  # never raw GL lines
+    assert post("tickmark", t, symbols=["Z"]).status_code == 400  # not in the legend
+    assert post("tickmark_legend", "Z", meaning="Dikonfirmasi ke pihak ketiga").status_code == 201
+    r = post("tickmark", t, symbols=["✓", "Σ", "Z"], note="cek faktur")
+    assert r.status_code == 201, r.text
+    lg = {s["symbol"]: s for s in wp()["legend"]}
+    assert lg["Σ"]["used"] == 1 and lg["Z"] == {
+        "symbol": "Z", "meaning": "Dikonfirmasi ke pihak ketiga", "default": False, "used": 1
+    }  # fmt: skip
+    assert post("tickmark_legend", "Σ", deleted=True).status_code == 409  # still in use
+    assert post("tickmark", t, symbols=["✓", "Z"], note="cek faktur").status_code == 201
+    assert post("tickmark_legend", "Σ", deleted=True).status_code == 201
+    assert post("tickmark_legend", "Q", deleted=True).status_code == 404
+    assert "Σ" not in {s["symbol"] for s in wp()["legend"]}
+
+    # cross-references: one-way, both ends must exist, backlinks on the target
+    _ingest_with_suggestions(
+        client, tpls["trial-balance"]["id"], JE_FIX / "tb_maju_bersama.csv", eid
+    )
+    assert post("xref", from_ref="fs_line:kas_setara_kas", to_ref="finding:99").status_code == 400
+    r = post("xref", from_ref="fs_line:kas_setara_kas", to_ref=t)
+    assert r.status_code == 201 and r.json()["ref"] == "1"
+    assert post("xref", from_ref="fs_line:kas_setara_kas", to_ref=t).status_code == 409
+    assert post("xref", "7", from_ref=t, to_ref="fs_line:kas_setara_kas").status_code == 404
+    assert post("xref", from_ref=t, to_ref=t).status_code == 400
+    got = wp()
+    assert got["backlinks"] == {t: ["fs_line:kas_setara_kas"]}
+    assert [e["ref"] for e in got["entries"]["tickmark"]] == [t]
+    logs = sql("SELECT action FROM audit_log WHERE params->>'engagement_id' = %s"
+               " AND action IN ('workpaper.tickmark','workpaper.tickmark_legend','workpaper.xref')",
+               (eid,))  # fmt: skip
+    # 2 marks, 2 legend writes (Z added, Σ deleted), 1 xref; refusals are not logged
+    assert len(logs) == 5
+    assert post("tickmark", "fs_line:kas_setara_kas", symbols=["↔"]).status_code == 201
+
+    acc = client.get(f"/engagements/{eid}/account-map", headers=H).json()["accounts"]
+    r = client.put(f"/engagements/{eid}/account-map", headers=H, json={
+        "account_map": {}, "confirmed_by": "auditor",
+        "fs_map": {a["account"]: a["fs_suggestion"]["fs_line"] for a in acc
+                   if a["fs_suggestion"]["fs_line"]},
+    })  # fmt: skip
+    assert r.status_code == 200, r.text
+
+    # KKP lead sheets: marks column + Legenda sheet with the engagement legend and xrefs
+    r = client.get(f"/engagements/{eid}/lead-sheets.xlsx", headers=H)
+    assert r.status_code == 200, r.text
+    from openpyxl import load_workbook
+
+    wb = load_workbook(io.BytesIO(r.content))
+    ls0 = wb["LS-0 Ringkasan"]
+    kas = next(r for r in range(12, 60) if (ls0.cell(r, 2).value or "").startswith("Kas"))
+    assert ls0.cell(kas, 10).value == "↔"
+    lg = wb["Legenda"]
+    assert [lg.cell(r, 1).value for r in range(5, 9)] == ["✓", "↔", "⊗", "Z"]
+    assert lg["B12"].value == "Baris LK kas_setara_kas" and lg["C12"].value == f"JE-6 {fnd}"
+
+
 def test_engagement_on_prefix_categories_keeps_v1():
     eng = {"period_end": date(2025, 12, 31), "performance_materiality": None,
            "screening_params": {"account_categories": {"kas": ["11"]}}}  # fmt: skip

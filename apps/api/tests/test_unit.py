@@ -347,3 +347,34 @@ def test_adjustment_validation_and_numbering():
     assert wp.next_adjustment_ref(entries, "AJE") == "AJE-3"
     assert wp.next_adjustment_ref(entries, "PAJE") == "PAJE-1"
     assert sorted(["AJE-10", "AJE-2", "RJE-1"], key=wp._ref_key) == ["AJE-2", "AJE-10", "RJE-1"]
+
+
+def test_tickmark_validation_and_state_hash():
+    v = wp.validate_data
+    out = v("tickmark", "je_test:GJ-1", {"symbols": [" ✓", "✓", "Σ", ""], "note": "cek"})
+    assert out == {"symbols": ["✓", "Σ"], "note": "cek", "deleted": False}
+    for ref in ("raw_row:5", "GJ-1", None):  # never on raw GL lines; target must be kind:ref
+        with pytest.raises(ValueError):
+            v("tickmark", ref, {"symbols": ["✓"]})
+    with pytest.raises(ValueError, match="minimal satu"):
+        v("tickmark", "finding:1", {"symbols": []})
+    assert v("tickmark", "finding:1", {"deleted": True})["deleted"] is True
+    assert v("tickmark_legend", "C", {"meaning": "Dikonfirmasi"})["meaning"] == "Dikonfirmasi"
+    assert v("tickmark_legend", "Σ", {"deleted": True})["deleted"] is True
+    with pytest.raises(ValueError):
+        v("tickmark_legend", "C", {"meaning": " "})
+    x = v("xref", None, {"from_ref": "je_test: GJ-1", "to_ref": "finding:1"})
+    assert x == {"from_ref": "je_test:GJ-1", "to_ref": "finding:1", "deleted": False}
+    with pytest.raises(ValueError, match="dirinya"):
+        v("xref", None, {"from_ref": "finding:1", "to_ref": "finding:1"})
+
+    # marks and xrefs are part of what a reviewer signs; legend wording is not
+    base = {k: [] for k in wp.MODELS}
+    h0 = wp.state_hash(base, None)
+    assert wp.state_hash({**base, "tickmark": [{"ref": "finding:1", "id": 9}]}, None) != h0
+    assert wp.state_hash({**base, "xref": [{"ref": "1", "id": 10}]}, None) != h0
+    assert wp.state_hash({**base, "tickmark_legend": [{"ref": "C", "id": 11}]}, None) == h0
+    # deleted legend versions stay visible to latest(), unlike current()
+    entries = [{"id": 1, "kind": "tickmark_legend", "ref": "Σ", "data": {"deleted": True}}]
+    assert wp.latest(entries, "tickmark_legend") == entries
+    assert wp.current(entries)["tickmark_legend"] == []
