@@ -1,14 +1,19 @@
 # Progress
 
 ## Current
-**Done (2026-12-08, branch `feat/je-testing`) - C6 partner portfolio (batch 5 complete):**
+**Done (2026-12-08) - repo on GitHub + dependency cleanup:**
+- Remote `origin` = github.com/bctech-adm/audit-analytics; PR #13 (`feat/je-testing`, batches 1-5 incl. C6) merged; Dependabot PRs #1-#8, #10-#12 merged, #9 (TypeScript 7) closed with ignore; PR #14 (`chore/deps-sync`) merged: `@types/node` back to 22.20.7, dependabot ignores semver-major for `@types/node` + `typescript`, api `rq>=3.0.1` / `redis>=8.2.0`. CI on main green
+- Open item: `apps/worker/uv.lock` shows as modified locally after the merges (probably re-resolved by `uv` because Dependabot bumped `apps/worker/pyproject.toml` without updating the lock). Not inspected (lockfile reads are denied); review with `git diff apps/worker/uv.lock` and commit if it only reflects the pyproject bumps
+
+- **Next:** A3 tick marks & cross-references (last item of ROADMAP batch 6) on branch `feat/tickmarks`. Questions asked, not yet answered (proposed defaults): 1) marks attach to working-paper items (JE-4/5 rows, JE-6 findings, lead-sheet lines, AJE), not raw GL lines; 2) one legend per engagement, seeded with ✓ Σ ↔ ⊗, extendable, symbol not removable while used; 3) cross-ref = one-way `{from_ref, to_ref}`, backlinks shown on the target, clickable; 4) KKP exports get a "Legenda" sheet + a marks column
+
+**Done (2026-12-08) - C6 partner portfolio (batch 5 complete):**
 - DB `0017_report_date.sql`: nullable `engagements.report_date` (POST/PATCH, logged `engagement.update`)
 - Engine `audit_engine/portfolio.py`: pure `summarize()` (papers done/in progress/total, open notes, JE sign-off level 0..3, days to report) over the C4 index rows
 - API `routes/portfolio.py`: `GET /portfolio` (member-scoped, read-only, reuses `get_index` per engagement); docs API.md, DATA-MODEL.md, DECISIONS.md
 - Web: `/portofolio` page (counts per stage, table with KKP progress → `/indeks`, sign-off, notes, report date, days left; ≤14 days / overdue highlighted), nav link, "Tanggal laporan auditor" field in the engagement editor + header
 - Verified: make lint exit 0; make test exit 0: engine 320, api 30 unit, worker 8, web 55; tsc OK; API integration 37 passed twice + worker 16 on throwaway Postgres 17 (extended `test_working_paper_index_counts_match`: PATCH report_date, portfolio row == index aggregates); make build + up, 0017 applied, `scripts/smoke.py` OK, live `/portfolio` 200 with 23 engagements and 0 mismatches vs each `/index`, web `/portofolio` 200
 
-- **Next:** batch 6 (B4, A3 polish) per docs/ROADMAP.md, or open a PR for `feat/je-testing` first
 
 **Done (2026-12-08) - C5 lock & archive:**
 - DB `0016_lock.sql`: engagement lock/archive columns; triggers (SQLSTATE `AA001`) freeze a locked engagement row and refuse new wp entries, evidence, runs and upload inserts/updates
