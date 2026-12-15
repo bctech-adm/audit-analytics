@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "rq>=3.0.1",
     "redis>=8.2.0",
-    "psycopg[binary]>=3.3.9",
+    "psycopg[binary]>=3.3.10",
     "polars>=2.2.0",
     "audit-engine",
 ]
